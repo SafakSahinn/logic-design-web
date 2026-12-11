@@ -82,7 +82,7 @@ export function App() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 lg:px-10 py-8 sm:py-12">
         {/* Breadcrumb Bar when inside a book chapter */}
         {isBookUnit && (
-          <div className="mb-8 flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200 text-xs sm:text-sm shadow-2xs">
+          <div lang="tr" className="mb-8 flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200 text-xs sm:text-sm shadow-2xs">
             <button
               onClick={() => {
                 setActiveTab('home');
@@ -123,8 +123,15 @@ export function App() {
           </div>
         )}
 
-        {/* Content by Active Tab */}
-        {activeTab === 'home' && <HomePage onSelectUnit={setActiveTab} />}
+        {/* Content by Active Tab. The book shell (home, chapters, quiz, truth
+            table) is Turkish-only, so it pins lang="tr" for Turkish casing
+            ("İ") even when the UI language is English. The simulator and the
+            standalone tools follow <html lang>, which i18n keeps in step. */}
+        {activeTab === 'home' && (
+          <div lang="tr" className="contents">
+            <HomePage onSelectUnit={setActiveTab} />
+          </div>
+        )}
         {activeTab === 'circuit-simulator' && <LogicCircuitSimulator />}
         {activeTab === 'kmap-solver' && (
           <StandaloneKMapSolver
@@ -134,7 +141,7 @@ export function App() {
         )}
         {activeTab === 'number-converter' && <StandaloneNumberConverter />}
         {activeTab === 'truth-table-tool' && (
-          <div className="space-y-6">
+          <div lang="tr" className="space-y-6">
             <div className="bg-white p-8 sm:p-10 rounded-3xl border border-slate-200 shadow-xs space-y-2">
               <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
                 Bağımsız Doğruluk Tablosu Motoru
@@ -146,25 +153,26 @@ export function App() {
             <TruthTableSection onTransferToKMap={handleTransferToKMap} />
           </div>
         )}
-        {activeTab === 'quiz' && <QuizSection />}
-
-        {/* Book Chapter Views */}
-        {activeTab === 'unit1' && <Unit1NumberSystems />}
-        {activeTab === 'unit2' && (
-          <Unit2BooleanLogic onTransferToKMap={handleTransferToKMap} />
-        )}
-        {activeTab === 'unit3' && (
-          <Unit3KMap
-            key={`${sharedNumVars}-${JSON.stringify(sharedKMapValues)}`}
-            initialValues={sharedKMapValues}
-            initialNumVars={sharedNumVars}
-          />
-        )}
-        {activeTab === 'unit4' && <Unit4Combinational />}
+        {/* Quiz and Book Chapter Views (Turkish-only) */}
+        <div lang="tr" className="contents">
+          {activeTab === 'quiz' && <QuizSection />}
+          {activeTab === 'unit1' && <Unit1NumberSystems />}
+          {activeTab === 'unit2' && (
+            <Unit2BooleanLogic onTransferToKMap={handleTransferToKMap} />
+          )}
+          {activeTab === 'unit3' && (
+            <Unit3KMap
+              key={`${sharedNumVars}-${JSON.stringify(sharedKMapValues)}`}
+              initialValues={sharedKMapValues}
+              initialNumVars={sharedNumVars}
+            />
+          )}
+          {activeTab === 'unit4' && <Unit4Combinational />}
+        </div>
 
         {/* Bottom Unit Switcher when reading a chapter */}
         {isBookUnit && (
-          <div className="mt-16 pt-8 border-t border-slate-200 flex items-center justify-between text-xs sm:text-sm">
+          <div lang="tr" className="mt-16 pt-8 border-t border-slate-200 flex items-center justify-between text-xs sm:text-sm">
             {prevUnit ? (
               <button
                 onClick={() => {
@@ -217,7 +225,7 @@ export function App() {
       </main>
 
       {/* Academic Clean Footer */}
-      <footer className="bg-white border-t border-slate-200 mt-20 py-12 text-xs text-slate-600">
+      <footer lang="tr" className="bg-white border-t border-slate-200 mt-20 py-12 text-xs text-slate-600">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 space-y-8">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
             <div className="space-y-3 md:col-span-2">
