@@ -12,6 +12,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
+    "bench": "node tests/bench/run.mjs",
     "predeploy": "npm run build",
     "deploy": "gh-pages -d dist",
     "electron:dev": "electron .",
