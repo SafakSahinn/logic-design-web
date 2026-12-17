@@ -1,171 +1,162 @@
-<div align="center">
-
-# ⚡ LogicDesign Studio
-### **Sıfırdan İşlemciye — Dijital Mantık Devre Tasarımı, EDA Şematik Çizim & Gerçek Zamanlı Donanım Simülasyon Platformu**
-
-[![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-8.0-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev/)
-[![TailwindCSS](https://img.shields.io/badge/Tailwind_CSS-3.4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![Live Demo](https://img.shields.io/badge/🌐_Canlı_Demo-GitHub_Pages-2563EB?style=for-the-badge&logo=github)](https://safaksahinn.github.io/logic-design-web/)
-[![Electron](https://img.shields.io/badge/Electron-Desktop_App-47848F?style=for-the-badge&logo=electron&logoColor=white)](https://www.electronjs.org/)
-[![Logisim Compatible](https://img.shields.io/badge/Logisim-.circ_XML_Uyumlu-10B981?style=for-the-badge)](#)
+<p align="center">
+  <a href="https://safaksahinn.github.io/logic-design-web/"><img src="docs/img/banner.png" alt="Logic Design Studio" width="900"></a>
+</p>
 
 <p align="center">
-  <b>Temel mantık kapılarından 4-Bit SAP-1 mikroişlemci mimarilerine, 8-Bit Chiptune ses synthesizer'larından 16x16 RGB VRAM GPU ekranlarına kadar her seviyedeki sayısal sistemi tasarlayın, simüle edin ve FPGA (Verilog / VHDL) koduna dönüştürün.</b>
+  <a href="https://github.com/SafakSahinn/logic-design-studio/releases"><img src="https://img.shields.io/badge/version-1.1.0-2563EB" alt="Version 1.1.0"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-1E40AF" alt="License: GPL-3.0-or-later"></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Web-60A5FA" alt="Platform: Windows x64 and Web"></a>
+  <a href="https://safaksahinn.github.io/logic-design-web/"><img src="https://img.shields.io/badge/web-live-2563EB" alt="Web version: live"></a>
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="BENIOKU.md">Türkçe</a>
 </p>
 
 ---
 
-### 🚀 **Canlı Uygulama (Live Web App):** [https://safaksahinn.github.io/logic-design-web/](https://safaksahinn.github.io/logic-design-web/)
+# Logic Design Studio
 
-[🌐 **Web Kaynak Kodu (logic-design-web)**](https://github.com/SafakSahinn/logic-design-web) • [🖥️ **Masaüstü Uygulaması (logic-design-studio)**](https://github.com/SafakSahinn/logic-design-studio) • [🚀 **Canlı Demo**](https://safaksahinn.github.io/logic-design-web/)
-
-</div>
-
----
-
-## ✨ Neden LogicDesign Studio?
-
-**LogicDesign Studio**, bilgisayar mühendisliği ve elektrik-elektronik mühendisliği düzeyindeki **Sayısal Tasarım (Digital Logic Design)** eğitimini ve donanım prototiplemesini modern bir CAD ortamında birleştirir:
-
-- **Logisim Standardında 10px Ortogonal Kablolama Motoru (`WireRepair`):** Gerçek zamanlı kolineer birleştirme (`doMerges`), kesişim bölme (`doSplits`), kablo kısaltma/uzatma, akıllı pin çevresi dolanımı ve yalnızca gerçek 3+ yollu T-kavşaklarda lehim noktası (solder dot) oluşturan Union-Find tabanlı ağ çözümleyici.
-- **36+ Donanım Bileşeni & Entegre Devre (74HC / 74LS Serisi):** Mantık kapıları, Flip-Flop'lar, 74HC181 ALU, 74HC85 Karşılaştırıcı, 74HC194 Evrensel Kaydırmalı Yazmaç, 74HC189 16x4 RAM, 16x4 ROM, 7-Segment, 8x8 Matris ve 16x16 RGB GPU.
-- **Otomatik Sentez & Mühendislik Analiz Araçları:** Quine-McCluskey ve Karnaugh Haritası (K-Map) minimizasyonu, Boole cebri ifadesinden otomatik şematik çizimi, Sonlu Durum Makinesi (FSM) sentezleyici, çok kanallı lojik analizör (VCD çıktılı) ve FPGA Verilog/VHDL RTL üreticisi.
+* **Table of contents**
+  * [Features](#features)
+  * [Requirements](#requirements)
+  * **[Download](#download)**
+    * [Web version](#web-version)
+    * [Desktop (Windows)](#desktop-windows)
+  * [For developers](#for-developers)
+    * [Building from source](#building-from-source)
+    * [Tests](#tests)
+    * [Project layout](#project-layout)
+  * [License](#license)
 
 ---
 
-## 🧩 Sistem Mimarisi
+## Features
 
-```mermaid
-flowchart LR
-    subgraph UI["🎨 CAD Tuval & Arayüz"]
-        Canvas["10px Grid SVG CAD Tuvali"]
-        Wiring["Logisim Ortogonal Kablolama Motoru"]
-        Scope["Canlı Lojik Analizör & VCD"]
-    end
+`Logic Design Studio` is software for designing and simulating digital logic circuits, from a single gate up to a
+small system-on-chip, and for taking the same design onto a real FPGA board.
+It is [free and open-source](#license) and runs as a [Windows desktop application](#desktop-windows) or
+[in the browser](#web-version).
 
-    subgraph Core["⚙️ Simülasyon & Sentez Çekirdeği"]
-        NetSolver["Union-Find Elektrik Ağı Çözücü"]
-        QMC["Quine-McCluskey & K-Map Çözücü"]
-        BoolSynth["Boole AST -> Kapı Sentezleyici"]
-        FSMSynth["Mealy / Moore FSM Sentezleyici"]
-    end
+Project highlights:
 
-    subgraph IO["📦 Endüstriyel Çıktı & Entegrasyon"]
-        Circ[".circ (Logisim XML) İçe/Dışa Aktarım"]
-        HDL["Verilog & VHDL RTL Üretici"]
-        SubIC["Hiyerarşik Alt Devre (IC) Paketleme"]
-    end
+* **Schematic editor:** orthogonal wiring, branching from any point on a wire, tunnels, multiple sheets, undo/redo,
+  light and dark themes, export to PNG and SVG.
+* **Simulation with three timing modes:**
+  * *Unit delay*: every part is evaluated in one step.
+  * *Part delays*: each part switches after its own propagation delay, so glitches and races become visible,
+    with optional random delay noise.
+  * *Fast*: combinational logic settles at once for the quickest runs.
 
-    Canvas <--> Wiring
-    Wiring <--> NetSolver
-    NetSolver --> Scope
-    QMC --> BoolSynth
-    FSMSynth --> Canvas
-    BoolSynth --> Canvas
-    NetSolver --> Circ
-    NetSolver --> HDL
-    Canvas <--> SubIC
-```
-
----
-
-## 🛠️ Öne Çıkan Özellikler
-
-### 1. 📐 Logisim Uyumlu Ortogonal Kablolama & CAD Tuvali
-| Özellik | Açıklama |
-| :--- | :--- |
-| **Yön Kilitli L-Büküm Çizimi** | İlk fare hareket yönüne göre (`Yatay-İlk` veya `Dikey-İlk`) 90° dik açılı, 10px ızgaraya tam kilitli serbest kablo çekimi. |
-| **Otomatik `WireRepair` Normalizasyonu** | Üst üste binen veya aynı doğrultudaki komşu kabloları tek bir segmentte birleştirir (`doMerges`), kablo ucu geri çekildiğinde kabloyu kısaltır. |
-| **Akıllı Pin Çevresi Dolanımı** | Bir kapının ikinci girişine (`B`) kablo çekerken üstteki giriş pini (`A`) üzerinden geçip kısa devre yapmasını otomatik önler. |
-| **Gerçek Lehim Noktaları (Solder Dots)** | Tıpkı Logisim'de olduğu gibi köşe dönüşlerinde (2 segment) veya teğet geçişlerde nokta koymaz; yalnızca $\ge 3$ segmentin birleştiği gerçek T/4-yollu kavşaklarda lehim noktası oluşturur. |
-| **Elastik Bileşen Taşıma** | Bileşenler taşındığında bağlı kablolar kopmadan ortogonal köşelerini kaydırarak yeni konuma uyum sağlar. |
-| **Çoklu Sayfa (Multi-Sheet) & Alt Devre (IC)** | Projeleri sekmeli çalışma sayfalarına bölün ve herhangi bir sayfayı özel entegre çip (`Custom IC`) olarak paketleyip kullanın. |
-
----
-
-### 2. 🔌 Donanım Bileşen Katalogu (36+ Modül)
-
-| Kategori | Bileşenler |
-| :--- | :--- |
-| **🟢 Giriş Birimleri** | Anahtar (`Switch`), Anlık Buton (`Pushbutton`), 4-Bit DIP Anahtar (`DIP Switch`), Saat Üreteci (`Clock 0.5Hz–8Hz`), `VCC (1)`, `GND (0)`, 7-Bit `ASCII Klavye Terminali` |
-| **🔵 Mantık Kapıları** | `AND`, `OR`, `NOT`, `NAND`, `NOR`, `XOR`, `XNOR` (2–5 girişli yapılandırılabilir), 3 Durumlu Tampon (`Tri-State Buffer`), Kablosuz `Tünel (Tunnel)` |
-| **🟣 Kombinasyonel Entegreler** | Yarım/Tam Toplayıcı (`Half/Full Adder`), Yarım/Tam Çıkarıcı (`Half/Full Subtractor`), `2:1 / 4:1 / 8:1 MUX (74HC151)`, `1:2 / 1:4 DEMUX`, `2:4 / 3:8 Decoder (74HC138)`, `BCD to 7-Seg (74LS47)`, `4:2 Priority Encoder (74HC148)`, `4-Bit Karşılaştırıcı (74HC85)`, `4-Bit ALU (74HC181)`, `4-Bit Veri Yolu Ayırıcı (Splitter)` |
-| **🟠 Ardışıl Devre & Bellekler** | `D Flip-Flop`, `JK Flip-Flop`, `T Flip-Flop`, `SR Latch`, `4-Bit Senkron Sayaç (74HC161)`, `4-Bit Paralel Yazmaç (Register)`, `4-Bit Evrensel Kaydırmalı Yazmaç (74HC194)`, `16x4 RAM (74HC189)`, `16x4 ROM` |
-| **🔴 Çıkış & Multimedya** | `5mm LED`, `Mantık Probu`, `4-Bit LED Bar`, `7-Segment Ekran`, `4-Bit Hex Gösterge (0-F)`, `8-Bit Chiptune Piezo Buzzer`, `8x8 LED Nokta Matris (GPU)`, `16x16 RGB VRAM Video Ekranı` |
+  Oscillating circuits are detected and stopped.
+* **Large part library (193 parts):**
+  * inputs: switches, buttons, clock, DIP switch, keypad, keyboard, joystick, real-time clock;
+  * gates, PLA, tri-state buffers, transistors and transmission gates;
+  * arithmetic: adders, multiplier, divider, comparator, shifter, ALU;
+  * memory: flip-flops, registers, counters, shift registers, RAM, dual-port RAM, ROM;
+  * outputs: LEDs, 7-segment and hex displays, LED bar, dot matrix, RGB LED, buzzer, tone generator, RGB video
+    screen, TTY terminal;
+  * **85 TTL 74xx chips**, with their real pinouts and propagation delays.
+* **Subcircuits:** package a circuit as your own IC and draw its symbol in the appearance editor.
+* **Analysis suite:**
+  * truth table (CSV export), Karnaugh map solver with minimal SOP, synthesis from a truth table or Boolean
+    expression;
+  * timing diagram (chronogram) with VCD export for GTKWave;
+  * logic analyzer and oscilloscope;
+  * circuit statistics with CMOS transistor count;
+  * automatic test vectors and testbench runner.
+* **HDL:**
+  * generate Verilog or VHDL and a matching testbench from any circuit;
+  * describe parts in VHDL, Verilog, BLIF or Tcl.
+* **System-on-chip parts:**
+  * RV32IM and Nios II processors with a built-in assembler and ELF loading;
+  * bus, memory, DMA, PIO, VGA and JTAG UART peripherals.
+* **FPGA flow:**
+  * map pins to **34 boards** (Basys 3, Nexys A7, PYNQ-Z2, DE-series and more), with a design-rule check;
+  * build with Vivado, Quartus or ISE, or with the open-source flows (Yosys, nextpnr for ECP5 and Xilinx 7-series);
+  * program the board with openFPGALoader;
+  * in the web version, Yosys and nextpnr-ecp5 run in the browser (WebAssembly).
+* **Tools:** number base converter, memory hex editor, Telnet terminal.
+* **Interface in English and Turkish.**
 
 ---
 
-### 3. 🧪 Mühendislik, Analiz & Sentez Stüdyosu
-- **📊 Doğruluk Tablosu & Karnaugh Haritası (K-Map):** Devrenin tüm giriş-çıkış kombinasyonlarını otomatik çıkarır; Quine-McCluskey algoritmasıyla asal çarpanları (Prime Implicants) ve en sade SOP ifadesini bulur.
-- **⚡ Boole İfadesinden Otomatik Şematik Sentez:** `F = A'B + AB'` veya `(A & B) | ~C` gibi ifadeleri standart kapılarla, yalnızca **NAND** kapılarıyla veya yalnızca **NOR** kapılarıyla tuvale otomatik çizer ve kablolar.
-- **🔄 Sonlu Durum Makinesi (FSM) Sentezleyici:** Mealy ve Moore durum diyagramlarından durum geçiş tablosunu, D Flip-Flop uyartım denklemlerini ve çalışan ardışıl devreyi tek tıkla üretir.
-- **📈 Çok Kanallı Zamanlama Osiloskobu:** Saat darbelerini, kapı çıkışlarını ve veri yollarını canlı dalga formu olarak kaydeder ve IEEE standardı `.vcd` (GTKWave uyumlu) dosyası olarak dışa aktarır.
-- **💻 Donanım Tanımlama Dili (Verilog & VHDL) Çıktısı:** Tasarladığınız devreyi sentezlenebilir `module circuit(...)` Verilog veya `entity / architecture` VHDL koduna dönüştürür.
+## Requirements
+
+| Edition | Needs |
+| --- | --- |
+| Desktop | Windows 10 or 11, 64-bit. No installation needed (portable `.exe`). |
+| Web | A current Chrome, Edge or Firefox. The in-browser FPGA tools are downloaded on first use (Yosys ≈ 80 MB, nextpnr-ecp5 ≈ 170 MB). |
+| FPGA vendor flows (optional) | Vivado, Quartus Prime / Quartus II 13.0 or ISE installed on the same machine (desktop only). |
 
 ---
 
-## 🎛️ 25+ Hazır Mühendislik Devre Şablonu (Presets)
+## Download
 
-Uygulama içinden tek tıkla yüklenebilen, çakışmasız ortogonal kablolaması doğrulanmış hazır devrelerden bazıları:
+### Web version
 
-1. **Aritmetik & ALU:** `1-Bit Yarım/Tam Toplayıcı`, `1-Bit Tam Çıkarıcı`, `4-Bit Büyüklük Karşılaştırıcı (74HC85)`, `4-Bit ALU & Veri Yolu Ayırıcı`.
-2. **Temel & Kod Çözücüler:** `XOR Kapısının İç Yapısı`, `2:1 MUX`, `2:4 & 3:8 Minterm Decoder (74HC138)`, `4:2 Öncelikli Kodlayıcı (74HC148)`, `BCD to 7-Segment (74LS47)`.
-3. **Ardışıl & İşlemci Mimarisi:** `D Flip-Flop Bellek`, `T-FF Asenkron Sayaç`, `SR Mandalı`, `4-Bit Sayaç & Hex Ekran`, `74HC194 Evrensel Shift Register`, `16x4 RAM Bellek`, **`SAP-1 Basit İşlemci (Simple As Possible CPU)`**.
-4. **Ses & Grafik (Multimedia):** `8-Bit Chiptune Müzik Kutusu (Super Mario)`, `Retro Ses Synthesizer İstasyonu (Star Wars)`, `8x8 LED Grafik Matrisi`, `ASCII Klavye Terminali`, `16x16 RGB VRAM Video Ekranı`.
+Open **[safaksahinn.github.io/logic-design-web](https://safaksahinn.github.io/logic-design-web/)**. Nothing to
+install; this repository is the source of that site.
+
+### Desktop (Windows)
+
+The desktop edition has its own repository,
+[logic-design-studio](https://github.com/SafakSahinn/logic-design-studio). Download
+`LogicDesign Studio-Portable-1.1.0.exe` from its
+[Releases](https://github.com/SafakSahinn/logic-design-studio/releases) page and run it. Nothing is installed.
 
 ---
 
-## 🚀 Kurulum ve Çalıştırma
+## For developers
 
-### Gereksinimler
-- **Node.js** `v18+` ve **npm**
+### Building from source
 
-### 1. Web Platformunu Çalıştırma
+The project uses React 19, TypeScript and Vite. You need [Node.js](https://nodejs.org/) 22 or newer.
+
 ```bash
-# Bağımlılıkları yükleyin
+git clone https://github.com/SafakSahinn/logic-design-web.git
+cd logic-design-web
 npm install
 
-# Geliştirme sunucusunu başlatın (http://localhost:5173)
-npm run dev
-
-# Üretim (Production) derlemesi oluşturun
-npm run build
+npm run dev             # run in the browser (Vite dev server)
+npm run build           # build into dist/
+npm run preview         # serve the built dist/ locally
+npm run deploy          # build and publish dist/ to GitHub Pages
 ```
 
-### 2. Masaüstü (Electron) Uygulamasını Çalıştırma
+### Tests
+
 ```bash
-# Masaüstü geliştirme modunda başlatma
-npm run electron:dev
-
-# Taşınabilir Windows .exe (Portable) paketi oluşturma
-npm run build
-npx electron-builder --win portable
+npm run test:engine     # simulation engine regression tests
+npm run test:fast-diff  # compares the fast mode against the reference engine
+npm run bench           # simulation speed benchmark
+npm run lint
 ```
 
+### Project layout
+
+| Folder | Contents |
+| --- | --- |
+| `src/components` | Editor, canvas and panels |
+| `src/parts` | One module per part (drawing, simulation, HDL) |
+| `src/utils` | Simulation engine and shared helpers |
+| `src/netlist` | Netlist engine for HDL and BLIF parts |
+| `src/hdl` | Verilog / VHDL generation and parsing |
+| `src/soc` | Processors, assemblers, ELF loader and peripherals |
+| `src/fpga` | Boards, pin mapping, design-rule check, build flows |
+| `src/tools` | External and WebAssembly tool runners |
+| `src/i18n` | Translations (English, Turkish) |
+| `electron` | Desktop shell |
+| `tests` | Regression tests and benchmarks |
+
 ---
 
-## ⌨️ Klavye ve Fare Kısayolları
+## License
 
-| Kısayol | İşlev |
-| :--- | :--- |
-| **Sol Tık (Pin / Kablo Üzeri) + Sürükle** | Pin'den veya mevcut bir kablonun herhangi bir noktasından 90° ortogonal kablo çekme |
-| **Kablo Ucu Sürükle** | Mevcut kablo segmentini uzatma, kısaltma veya yeni köşe ekleme |
-| **Sağ Tık Sürükle** / **Space + Sol Tık** | Tuvali serbest kaydırma (`Canvas Pan`) |
-| **Fare Tekerleği (Scroll)** | Yakınlaştırma / Uzaklaştırma (`Zoom %40 – %250`) |
-| **`Ctrl + Z` / `Ctrl + Y`** | Geri Al (`Undo`) / İleri Al (`Redo`) |
-| **`Ctrl + C` / `Ctrl + V` / `Ctrl + D`** | Seçili bileşenleri Kopyala / Yapıştır / Çoğalt |
-| **`R`** | Seçili bileşenleri 90° döndür |
-| **`Delete` / `Backspace`** | Seçili bileşen veya kabloları sil (otomatik `WireRepair` onarımı ile) |
-| **`Ctrl + K` veya `/`** | Hızlı Bileşen Arama & Ekleme Komut Paleti (`Spotlight`) |
+Logic Design Studio is licensed under the
+[GNU General Public License v3.0 or later](LICENSE).
 
----
-
-## 📄 Lisans
-
-Bu proje eğitim, akademik araştırma ve açık kaynaklı sayısal sistem mühendisliği çalışmaları için geliştirilmiştir.
-
-Logic Design Studio, **GNU General Public License v3.0 veya sonraki bir sürümü** (GPL-3.0-or-later) ile lisanslanmıştır; tam metin [`LICENSE`](LICENSE) dosyasındadır.
-
-`src/fpga/boards/` klasöründeki kart tanımlarının çoğu Logisim-evolution'dan (GPL-3.0) değiştirilmeden alınmıştır; kaynak ve telif bilgisi [`src/fpga/boards/NOTICE.md`](src/fpga/boards/NOTICE.md) dosyasındadır.
+Most FPGA board definitions in `src/fpga/boards` come from
+[Logisim-evolution](https://github.com/logisim-evolution/logisim-evolution) (GPL-3.0) and use its board file
+format. Their sources and the boards written for this project are listed in
+[`src/fpga/boards/NOTICE.md`](src/fpga/boards/NOTICE.md).
