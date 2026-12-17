@@ -6,7 +6,6 @@
   "author": "LogicDesign Studio Team",
   "license": "GPL-3.0-or-later",
   "type": "module",
-  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -16,38 +15,7 @@
     "test:engine": "node tests/engine-regress/run.mjs",
     "test:fast-diff": "node tests/fast-diff/run.mjs",
     "predeploy": "npm run build",
-    "deploy": "gh-pages -d dist",
-    "electron:dev": "electron .",
-    "electron:build": "tsc -b && vite build && electron-builder --win"
-  },
-  "build": {
-    "appId": "com.logicdesign.studio",
-    "productName": "LogicDesign Studio",
-    "directories": {
-      "output": "dist_electron"
-    },
-    "files": [
-      "dist/**/*",
-      "electron/**/*",
-      "package.json"
-    ],
-    "win": {
-      "target": [
-        "nsis",
-        "portable"
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "LogicDesign Studio",
-      "artifactName": "${productName}-Kurulum-${version}.${ext}"
-    },
-    "portable": {
-      "artifactName": "${productName}-Portable-${version}.${ext}"
-    }
+    "deploy": "gh-pages -d dist"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
@@ -63,8 +31,6 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
-    "electron": "^45.0.0",
-    "electron-builder": "^26.15.3",
     "gh-pages": "^6.3.0",
     "oxlint": "^1.88.0",
     "typescript": "~6.0.3",
