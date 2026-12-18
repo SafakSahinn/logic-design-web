@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SafakSahinn/logic-design-studio/releases"><img src="https://img.shields.io/badge/version-1.1.1-2563EB" alt="Version 1.1.1"></a>
+  <a href="https://github.com/SafakSahinn/logic-design-studio/releases"><img src="https://img.shields.io/badge/version-1.1.2-2563EB" alt="Version 1.1.2"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-1E40AF" alt="License: GPL-3.0-or-later"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Web-60A5FA" alt="Platform: Windows x64 and Web"></a>
   <a href="https://safaksahinn.github.io/logic-design-web/"><img src="https://img.shields.io/badge/web-live-2563EB" alt="Web version: live"></a>
@@ -132,7 +132,7 @@ install; this repository is the source of that site.
 
 The desktop edition has its own repository,
 [logic-design-studio](https://github.com/SafakSahinn/logic-design-studio). Download
-`Logic.Design.Studio-Portable-1.1.1.exe` from its
+`Logic.Design.Studio-Portable-1.1.2.exe` from its
 [Releases](https://github.com/SafakSahinn/logic-design-studio/releases) page and run it. Nothing is installed.
 
 ---
