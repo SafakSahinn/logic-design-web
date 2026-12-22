@@ -17,7 +17,8 @@
     "test:kernel-diff": "node tests/kernel-diff/run.mjs",
     "test:isa-diff": "node tests/isa-diff/run.mjs",
     "test:rv32i": "node tests/rv32i/run.mjs",
-    "predeploy": "npm run build",
+    "fetch:web-clang": "node scripts/fetch-web-clang.mjs",
+    "predeploy": "npm run build && node scripts/fetch-web-clang.mjs --copy-to dist/rv32i-clang",
     "deploy": "gh-pages -d dist"
   },
   "dependencies": {

@@ -25,3 +25,6 @@ dist-ssr
 
 dist_electron/
 *.exe
+
+# WebAssembly clang + ld.lld fetched by scripts/fetch-web-clang.mjs (never committed)
+/build/
