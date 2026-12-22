@@ -260,6 +260,7 @@ import type { BoardMapping } from '../fpga';
 import { readSheetMappings } from '../fpga/map/persist';
 import { RV32I_PROGRAM_NAMESPACE, parseRv32iProgram, serializeRv32iProgram, type Rv32iProgram } from '../rv32iProgram';
 import { ProgramDialog as Rv32iProgramDialog } from '../rv32iProgram/ui/ProgramDialog';
+import { findRv32iTemplate, isRv32iReset, rv32iImageFromElf, withLoadedPagesRestored, withRv32iImage, type Rv32iImageResult } from '../rv32iProgram/load';
 import {
   runCircuitTestbench,
   generateExhaustiveTestVector,
@@ -2010,10 +2011,33 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         return c;
       });
       if (!changed) return prev;
-      const sim = runSim(updated, wires);
+      // The RV32I template's RESET puts a loaded program back (C-4b)
+      const sim = runSim(isDown && currentComp && isRv32iReset(currentComp) ? [...withLoadedPagesRestored(updated)] : updated, wires);
       setWires(sim.wires);
       return sim.components;
     });
+  };
+
+  // Loads an ELF into the canvas's RV32I template (C-4b): the program goes into its ROM and RAM, then RESET is
+  // pressed and released, which also puts the processor, its registers, the TTY and the counters back
+  const handleLoadRv32iElf = (elf: Uint8Array): Rv32iImageResult => {
+    const r = rv32iImageFromElf(elf);
+    if (!r.ok) return r;
+    const found = findRv32iTemplate(components);
+    if ('code' in found) return { ok: false, problem: found };
+    recordHistory();
+    setComponents((prev) => {
+      const loaded = withRv32iImage(prev, r.image);
+      if (!Array.isArray(loaded)) return prev;
+      const reset = loaded.find(isRv32iReset);
+      const press = (comps: CircuitComponentInstance[], on: boolean) =>
+        reset ? comps.map((c) => (c.id === reset.id ? { ...c, state: { ...c.state, on } } : c)) : comps;
+      let sim = runSim(press(loaded, true), wires);
+      sim = runSim(press(sim.components, false), sim.wires);
+      setWires(sim.wires);
+      return sim.components;
+    });
+    return r;
   };
 
   // ASCII Keyboard character selection / keypress handler
@@ -3078,7 +3102,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
     recordHistory();
     const kept: Record<string, number[]> = {};
     for (const [k, page] of Object.entries(pages)) if (page.some((v) => v !== 0)) kept[k] = page;
-    const updated = components.map((c) => (c.id === memEditorCompId ? { ...c, state: { ...c.state, memPages: kept } } : c));
+    // Contents edited by hand are what RESET keeps: a loaded program's copy is dropped (C-4b)
+    const updated = components.map((c) => (c.id === memEditorCompId ? { ...c, state: { ...c.state, memPages: kept, loadedPages: undefined } } : c));
     const sim = runSim(updated, wires);
     setComponents(sim.components);
     setWires(sim.wires);
@@ -7139,6 +7164,21 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
             >
               <Binary className="w-3.5 h-3.5 text-sky-400" />
               <span className="hidden md:inline">{tc('toolbar.hex')}</span>
+            </button>
+
+            {/* The RV32I template's C / C++ program window: edit, load an ELF (C-4b; the desktop menu has it under Tools) */}
+            <button
+              data-rv32i-program-open-web
+              onClick={() => setShowRv32iProgram(true)}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs ${
+                cadTheme === 'dark'
+                  ? 'bg-blue-950/60 hover:bg-blue-900/80 text-blue-300 border-blue-800/60'
+                  : 'bg-blue-50/80 hover:bg-blue-100 text-blue-700 border-blue-200/80'
+              }`}
+              title={tRv32iProgram('menu')}
+            >
+              <Code2 className="w-3.5 h-3.5 text-blue-400" />
+              <span className="hidden md:inline">C / C++</span>
             </button>
 
             {/* Circuit Statistics & CMOS Transistor Report */}
@@ -11600,7 +11640,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
 
 
       {showRv32iProgram && (
-        <Rv32iProgramDialog program={rv32iProgram} setProgram={setRv32iProgram} circuitName={selectedPresetId ? currentCircuitName : null} dark={cadTheme === 'dark'} onClose={() => setShowRv32iProgram(false)} />
+        <Rv32iProgramDialog program={rv32iProgram} setProgram={setRv32iProgram} circuitName={selectedPresetId ? currentCircuitName : null} dark={cadTheme === 'dark'} onClose={() => setShowRv32iProgram(false)} onLoadElf={handleLoadRv32iElf} timing={simSettings.timing} onFastMode={() => changeSimSettings({ timing: 'fast' })} />
       )}
 
       {showFpgaDialog && (
