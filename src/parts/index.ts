@@ -119,10 +119,18 @@ import './asciiKeyboard';
 import './telnet';
 import './rgbVideo';
 import './graphics3d';
+// VGA: timing generator, monitor, text controller
+import './vgaTiming';
+import './vgaMonitor';
+import './vgaText';
+import './tileSprite';
 import './textLabel';
 import './image';
 import './subcircuit';
 import './ttl';
+// UART and Terminal (serial monitor)
+import './uart';
+import './terminal';
 
 export {
   allParts,

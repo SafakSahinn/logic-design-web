@@ -294,6 +294,195 @@
         "g3d_chip": "3D Graphics Chip (128x128)"
       }
     },
+    "vga_test_pattern": {
+      "name": "VGA: Timing Generator, Frame Buffer and Monitor (Test Pattern)",
+      "description": "A complete VGA pipeline. The VGA timing generator counts pixels (X) and lines (Y) in the 80x60 teaching mode, one pixel per clock, and makes the sync pulses HS and VS. X and Y together are the address of a frame buffer ROM (Y in the high bits, so a row is 128 words and no multiplier is needed); its 12-bit word is the colour, split into R, G and B of 4 bits each. The VGA monitor gets only HS, VS and the colours, like a real monitor on a cable: it finds the sync polarity, measures the line and frame lengths, locks after two stable frames and shows the picture: colour bars, a grey ramp, red / green / blue ramps and a white frame on the outermost pixels. The ROM holds 0 outside the visible area, so the porches and pulses stay black. Switch the monitor's view to Signal to see the whole frame with its porches and sync pulses. Run it in fast simulation (Simulation menu) for the best speed: a frame is 6600 clocks.",
+      "labels": {
+        "vtp_clk": "Pixel clock",
+        "vtp_gen": "VGA timing (80x60)",
+        "vtp_fb": "Frame buffer ROM (8K x 12)",
+        "vtp_mon": "VGA monitor"
+      }
+    },
+    "vga_text_demo": {
+      "name": "VGA: Text Controller Written by a Sequencer",
+      "description": "The VGA text controller holds a character memory (character code + foreground + background colour per cell), a font ROM and a cursor. Here a 7-bit counter steps once through a ROM of bus writes (WE, RS, ADDR, DATA split from each 27-bit word): the first fills the screen white on blue (register 3), the next write the lines, the 16 colours as blocks and a line of box characters, the last two put the cursor after the prompt and make it blink. The counter then stays at its end (words of 0: WE = 0); the button writes everything again. The controller shows its screen on its body; the VGA timing generator in the 160x120 mode gives it the pixel coordinates PX / PY, and its R / G / B for that pixel go to the VGA monitor with the generator's HS / VS: what a real text mode does for every pixel (cell from the counters -> character memory -> font ROM -> bit -> colour). Run it in fast simulation: a frame is 26400 clocks.",
+      "labels": {
+        "vtx_clk": "Pixel clock",
+        "vtx_again": "Write again",
+        "vtx_seq": "Sequencer",
+        "vtx_prog": "Bus writes ROM",
+        "vtx_gen": "VGA timing (160x120)",
+        "vtx_txt": "VGA text controller (20x15)",
+        "vtx_mon": "VGA monitor"
+      }
+    },
+    "vga_timing_gates": {
+      "name": "VGA from Gates 1: Timing Generator from Counters and Comparators",
+      "description": "The VGA timing generator built only from standard parts, so you can see (and build) everything it does. Counter X counts the pixels of a line 0..99 and wraps (its maximum is set to 99); counter Y counts once per line, when X is at its maximum (X's carry into Y's count enable), 0..65. Six unsigned comparators against constants decode the counters: HS = (X < 82) OR NOT (X < 94) is 0 only during the 12-pixel sync pulse (negative polarity), VS likewise for line 61, DE = (X < 80) AND (Y < 60) is 1 on the visible pixels. The colour comes from the counters (R = X bits 6-3, G = Y bits 5-2, B = 8), ANDed with DE so the blanking is black. The VGA monitor recognises the 80x60 mode. docs/vga-from-gates.md explains every step.",
+      "labels": {
+        "vtg_clk": "Pixel clock",
+        "vtg_cnt_x": "X counter (0-99)",
+        "vtg_cnt_y": "Y counter (0-65)",
+        "vtg_mon": "VGA monitor"
+      }
+    },
+    "vga_text_gates": {
+      "name": "VGA from Gates 2: Text Mode from ROMs and a Bit Selector",
+      "description": "A 20x15 text mode built from standard parts. The timing generator of part 1 is an IC here (in the 160x120 mode; open it to see its counters and comparators). X is split into the column (bits 7-3) and the pixel in the character (bits 2-0), Y into the row (bits 6-3) and the pixel row (bits 2-0). Row and column address the character ROM (row x 32 + column), its code and the pixel row address the font ROM (code x 8 + row, one byte per pixel row, the leftmost pixel in bit 7), and a bit selector picks bit 7 - px of that byte (the NOT turns px into 7 - px). The bit, ANDed with DE, becomes white or black on R, G and B. Real hardware loads the font byte into a shift register every 8 pixels and shifts one bit out per clock; the bit selector gives the same pixel without the pipeline delay. The result is the same, pixel for pixel and clock for clock, as the built-in VGA text controller (the unit tests check it).",
+      "labels": {
+        "vtt_clk": "Pixel clock",
+        "vtt_tim": "VGA timing (IC, 160x120)",
+        "vtt_chars": "Character ROM (512 x 8)",
+        "vtt_font": "Font ROM (2048 x 8)",
+        "vtt_mon": "VGA monitor"
+      }
+    },
+    "terminal_uart_hello": {
+      "name": "Terminal: a UART Sends \"Hello\" (Serial Monitor)",
+      "description": "An 8-bit counter steps a ROM that holds a message, one character a word (bit 8 marks a character, 0 ends it). While the word is a character and the UART's TX FIFO has room (TXRDY), the AND gate gives WR: the UART takes the byte on DIN and the counter moves on. The UART sends each byte as an 8N1 frame on TX, 4 clock cycles a bit; the Terminal's own UART receives it on RX and writes it on the screen. The message carries ANSI escape sequences (ESC[1;32m for bold green, ESC[0m to reset), so part of it is coloured. The button clears the counter, the UART and the screen and the message goes again. Click the terminal's screen and type: what you type goes back to the UART's RX FIFO (RXAV lights).",
+      "labels": {
+        "th_clk": "Clock (1 kHz)",
+        "th_again": "Send Again",
+        "th_vcc": "Count Up",
+        "th_cnt": "Character Counter",
+        "th_rom": "Message ROM",
+        "th_split": "Char / Valid",
+        "th_and": "WR = Valid · TXRDY",
+        "th_byte": "DIN",
+        "th_uart": "UART (4 cycles/bit)",
+        "th_term": "Terminal"
+      }
+    },
+    "terminal_uart_echo": {
+      "name": "Terminal: Echo Through a UART",
+      "description": "Click the terminal's screen and type. Each key goes out of the Terminal's TX as an 8N1 frame into the UART's RX; when the stop bit is in, the byte waits in the RX FIFO and RXAV turns on. The AND gate gives RD and WR on the same clock edge when a byte waits and the TX FIFO has room (TXRDY): the byte leaves the RX FIFO and goes into the TX FIFO through DOUT -> DIN, and the UART sends it back to the Terminal, which writes it on its screen (local echo is off, so what you see came back through the circuit). The oscilloscope shows the line from the terminal (1), the UART's sampling strobe SMP (2: one pulse in the middle of each bit) and the line back (3).",
+      "labels": {
+        "te_clk": "Clock (1 kHz)",
+        "te_and": "RD = WR = RXAV · TXRDY",
+        "te_byte": "Byte Received",
+        "te_uart": "UART (4 cycles/bit)",
+        "te_term": "Terminal",
+        "te_osc": "1 Terminal TX  2 SMP  3 UART TX"
+      }
+    },
+    "uart_gates_tx": {
+      "name": "UART From Gates, Step 1: Transmitter",
+      "description": "A UART transmitter built only from standard parts, sending the byte on the 8 switches to a Terminal at each press of the button (4 clock cycles a bit, 8N1). A D flip-flop and an AND gate turn a press into one WR pulse. BUSY is a J-K flip-flop: J = WR starts a frame only while idle, K = DONE ends it. START = WR · not BUSY loads the 10-stage shift register with the frame (stop 1, data bits 7..0, start 0 in the last stage, which drives OUT) and clears the counters. While BUSY the 2-bit baud counter counts 0-3; its carry at 3 and BUSY give TICK every 4 cycles: the register shifts the next bit out and the 4-bit bit counter counts. TICK at count 9 is DONE: the stop bit had its 4 cycles. TX = OUT + not BUSY, so the line rests at 1. The lamp shows READY (not BUSY). Its waveform is the UART part's, bit for bit. See docs/uart-from-gates.md.",
+      "labels": {
+        "gt_clk": "Clock (1 kHz)",
+        "gt_byte": "Byte to Send",
+        "gt_send": "Send",
+        "gt_edge": "Previous Press",
+        "gt_wr": "WR (One Pulse)",
+        "gt_ready": "READY",
+        "gt_term": "Terminal",
+        "gt_tx_busy": "BUSY (J=WR, K=DONE)",
+        "gt_tx_start": "START",
+        "gt_tx_baud": "Baud Counter (0-3)",
+        "gt_tx_tick": "TICK",
+        "gt_tx_bits": "Bit Counter (0-9)",
+        "gt_tx_last": "Count = 9",
+        "gt_tx_done": "DONE",
+        "gt_tx_dsplit": "Data Bits",
+        "gt_tx_sr": "Frame Shift Register (10)",
+        "gt_tx_out": "TX"
+      }
+    },
+    "uart_gates_rx": {
+      "name": "UART From Gates, Step 2: Receiver",
+      "description": "A UART receiver built only from standard parts: click the terminal's screen and type; each key arrives as an 8N1 frame (4 clock cycles a bit), shows on the probe (DOUT) and lights RXAV until you press Read. In idle a 0 on RX is a start bit: START = not RX · not BUSY sets BUSY (a J-K flip-flop) and loads the 2-bit baud counter with 2, so its carry comes 2 cycles later, in the middle of the start bit, and then every 4 cycles: SAMPLE = carry · BUSY. Each SAMPLE shifts RX into a 9-stage shift register and counts the bit counter (0 start, 1-8 data, 9 stop). SAMPLE at count 9 is END: the data register takes the 8 data bits from the shift register, RXAV turns on and BUSY clears. The terminal echoes locally, so you see what you typed. See docs/uart-from-gates.md.",
+      "labels": {
+        "gr_clk": "Clock (1 kHz)",
+        "gr_term": "Terminal (Local Echo)",
+        "gr_read": "Read (RD)",
+        "gr_dout": "DOUT",
+        "gr_rxav": "RXAV",
+        "gr_rx_not": "not RX",
+        "gr_rx_busy": "BUSY (J=START, K=END)",
+        "gr_rx_start": "START",
+        "gr_rx_two": "2",
+        "gr_rx_baud": "Baud Counter (from 2)",
+        "gr_rx_sample": "SAMPLE",
+        "gr_rx_bits": "Bit Counter (0-9)",
+        "gr_rx_last": "Count = 9",
+        "gr_rx_end": "END",
+        "gr_rx_sr": "RX Shift Register (9)",
+        "gr_rx_join": "Data Bits",
+        "gr_rx_data": "Data Register",
+        "gr_rx_av": "RXAV (J=END, K=RD)"
+      }
+    },
+    "uart_gates_echo": {
+      "name": "UART From Gates, Step 3: Echo",
+      "description": "The receiver of step 2 and the transmitter of step 1 together, from standard parts only: click the terminal's screen and type, and each key comes back through the circuit (the terminal's local echo is off). When a byte was received (RXAV) and the transmitter is idle (READY), the AND gate gives one pulse that is both RD for the receiver and WR for the transmitter: the data register's byte becomes the transmitter's DIN. The same circuit with the UART part is the Terminal: Echo Through a UART example. See docs/uart-from-gates.md.",
+      "labels": {
+        "ge_clk": "Clock (1 kHz)",
+        "ge_term": "Terminal",
+        "ge_echo": "RD = WR = RXAV · READY",
+        "ge_rx_busy": "RX BUSY",
+        "ge_rx_baud": "RX Baud Counter",
+        "ge_rx_bits": "RX Bit Counter",
+        "ge_rx_sr": "RX Shift Register",
+        "ge_rx_data": "Received Byte",
+        "ge_rx_av": "RXAV",
+        "ge_tx_busy": "TX BUSY",
+        "ge_tx_baud": "TX Baud Counter",
+        "ge_tx_bits": "TX Bit Counter",
+        "ge_tx_sr": "TX Frame Register",
+        "ge_tx_out": "TX"
+      }
+    },
+    "tilesprite_seaside_demo": {
+      "name": "Tile & Sprite Graphics Processor: Seaside Scene",
+      "description": "A tile and sprite graphics processor shows a scrolling seaside: sky and clouds, islands, the sea and a beach on its tile map, and seven sprites on top (the sun, two seagulls, a jumping fish and a sailing boat). Its video memory already holds the palettes, the tiles, the map and the sprite table, as a cartridge brings its graphics; the circuit only moves things, through the chip's bus. A 4-bit step counter on the clock and an 8-bit frame counter clocked by the chip's VBLANK output join into the address of a 4096-word ROM: each frame has a block of 16 bus writes (ADDR in bits 28-16, DATA in bits 15-0: the scroll, the gulls' positions and wing tiles, the fish and the boat), written over and over until the next vertical blank moves the frame counter on. The chip latches the picture at each vertical blank, so a frame never tears. Watch the priorities: the sun is behind the background, so clouds pass in front of it (and set the sprite 0 hit flag, STATUS bit 2); the fish is behind the background too, hidden by the water and seen only in the air, and flips upside down on its way back. The beam runs 8 lines a clock, 33 clocks a frame: about 30 frames a second at 1000 Hz. The button resets the chip and both counters.",
+      "labels": {
+        "ts_clk": "Clock (CLK)",
+        "ts_rst": "Start Over (RST)",
+        "ts_we": "Write Enable (WE=1)",
+        "ts_step": "Write Step (0-15)",
+        "ts_frame": "Frame Counter (VBLANK)",
+        "ts_join": "Frame / Step",
+        "ts_rom": "Move Program ROM (256 frames x 16)",
+        "ts_split": "DATA / ADDR",
+        "ts_chip": "Tile & Sprite Graphics Processor (256x240)"
+      }
+    },
+    "tilesprite_ref_step1": {
+      "name": "Tile & Sprite Video from Standard Parts, Step 1: Beam and Tile Background",
+      "description": "The background layer of a tile video chip, built only from standard parts (the reduced reference design of the tile and sprite graphics processor; docs/tile-sprite-reference.md). Two 6-bit counters are the beam: X counts every clock, Y counts when X wraps (X's carry). The beam's upper bits pick a tile map entry (8 x 8 tiles, Map ROM address = {Y[5:3], X[5:3]}), the tile number and the line inside the tile Y[2:0] pick a 16-bit row in the Pattern ROM (8 pixels, 2 bits each), a bit selector picks pixel X[2:0] of that row (pixel i in bits 2i+1:2i), and the Palette ROM turns the 2-bit colour into 12-bit RGB. The RGB video paints that colour at (X, Y) on every clock edge, so a frame takes 64 x 64 = 4096 clocks. Change a word in the Map ROM or Pattern ROM and watch the picture change on the next pass.",
+      "labels": {
+        "tsr1_clk": "Pixel Clock",
+        "tsr1_x": "Beam X (column)",
+        "tsr1_y": "Beam Y (line)",
+        "tsr1_map": "Tile Map ROM (8x8)",
+        "tsr1_pattern": "Pattern ROM (16 tiles x 8 rows)",
+        "tsr1_palette": "Palette ROM (8 colours)",
+        "tsr1_video": "Screen (64x64 RGB Video)"
+      }
+    },
+    "tilesprite_ref_step2": {
+      "name": "Tile & Sprite Video from Standard Parts, Step 2: Two Sprites with Priority",
+      "description": "Step 1's background plus two 8 x 8 sprites, still from standard parts only. For each sprite two subtractors give dx = X - SX and dy = Y - SY; the beam is inside the sprite's box when neither borrows and both differences are below 8, which a 4-input NOR gate checks per axis (borrow, bit 5, bit 4, bit 3). dy[2:0] picks a row in the sprite's own ROM, dx[2:0] the pixel in it (another bit selector); colour 0 is transparent, so the sprite is visible where it is inside and its colour is not 0. Two multiplexers set the priority: sprite 0 in front of sprite 1, both in front of the background; the palette ROM's upper half holds the sprite colours. A frame counter on the same clock, enabled only on the frame's last pixel (an AND of the X and Y carries), moves sprite 0 one pixel a frame (a synchronous design: no clock is made from logic); the two switches move sprite 1. The circuit draws exactly what the built-in tile and sprite graphics processor draws for the same tiles, map, palette and sprite places.",
+      "labels": {
+        "tsr2_clk": "Pixel Clock",
+        "tsr2_x": "Beam X (column)",
+        "tsr2_y": "Beam Y (line)",
+        "tsr2_map": "Tile Map ROM (8x8)",
+        "tsr2_pattern": "Pattern ROM (16 tiles x 8 rows)",
+        "tsr2_palette": "Palette ROM (8 colours)",
+        "tsr2_video": "Screen (64x64 RGB Video)",
+        "tsr2_frame": "Frame Counter",
+        "tsr2_s1x": "Sprite 1 X",
+        "tsr2_s1y": "Sprite 1 Y",
+        "tsr2_s0dx": "S0: X - SX",
+        "tsr2_s0dy": "S0: Y - SY",
+        "tsr2_s1dx": "S1: X - SX",
+        "tsr2_s1dy": "S1: Y - SY",
+        "tsr2_s0rom": "Sprite 0 ROM",
+        "tsr2_s1rom": "Sprite 1 ROM"
+      }
+    },
     "bus_split_join": {
       "name": "Multi-Bit: Splitting and Joining an 8-Bit Bus (Splitter)",
       "description": "A splitter divides an 8-bit bus into two 4-bit halves; each half goes over a single 4-bit wire to its own hex display. A west-facing splitter joins the same halves back into 8 bits with their places swapped (A5 → 5A). The splitter works both ways: the same part both splits and joins.",
@@ -383,17 +572,67 @@
     },
     "rv32i_template": {
       "name": "RV32I Processor (single cycle)",
-      "description": "A single-cycle RISC-V RV32I processor built from eight ICs (program counter, decoder, immediate, register file, ALU, branch, load / store, bus) with a 64 KB instruction ROM and a 64 KB data RAM at 0x1000_0000. MMIO at 0xF000_0000: +0 hex display, +4 TTY, +8 switches, +C cycle counter, +10 EXIT (halts). It runs a demo: Fibonacci numbers on the display and the TTY. Open any IC to see or replace its inside.",
+      "description": "A single-cycle RISC-V RV32I processor built from eight ICs (program counter, decoder, immediate, register file, ALU, branch, load / store, bus) with a 64 KB instruction ROM and a 64 KB data RAM at 0x1000_0000. MMIO at 0xF000_0000: +0 hex display, +4 TTY, +8 switches, +C cycle counter, +10 EXIT (halts). From 0xF000_1000 an expansion bus (eight chip-select slots on a connector of EXP_ tunnels at the right) takes peripherals of your own; see the RV32I Expansion Bus Example. It runs a demo: Fibonacci numbers on the display and the TTY. Open any IC to see or replace its inside.",
       "labels": {}
     },
     "rv32i_game": {
       "name": "RV32I Game Console",
-      "description": "The RV32I processor template with game I/O: a 32 x 32 screen (16 colours), a joystick, six buttons (LEFT, RIGHT, UP, DOWN, A, B) and a buzzer. MMIO at 0xF000_0000 as in the template, plus +14 VIDEO (write a pixel: colour << 16 | y << 8 | x), +18 INPUT (read the buttons and the joystick) / TONE (write: bit 4 on, bits 3:0 the note), +1C CLEAR (write: blank the screen). Load a game from the C / C++ program window (Samples: Snake, Falling Blocks).",
+      "description": "The RV32I processor template with game I/O: a 32 x 32 screen (16 colours), a joystick, six buttons (LEFT, RIGHT, UP, DOWN, A, B) and a buzzer. MMIO at 0xF000_0000 as in the template, plus +14 VIDEO (write a pixel: colour << 16 | y << 8 | x), +18 INPUT (read the buttons and the joystick) / TONE (write: bit 4 on, bits 3:0 the note), +1C CLEAR (write: blank the screen), and a 3D graphics chip (3D GPU, 128 x 128) on +0C (write: one command, cmd << 16 | data; a read still gives the cycle counter; g3d.h). The expansion bus at 0xF000_1000 is there too (see the RV32I Expansion Bus Example). Load a game from the C / C++ program window (Samples: Snake, Falling Blocks, Bricks (C++), 3D Shapes, 3D Turn).",
       "labels": {}
     },
     "rv32i_skeleton": {
       "name": "RV32I: Build Your Own CPU",
       "description": "The RV32I template's instruction ROM, data RAM, MMIO, clock and reset around an empty CPU IC for you to build. Its pins: in clk, rst, iData (the instruction at iAddr), dRead (the word at dAddr); out iAddr (the PC), dAddr, dWrite, we (a store), byteMask (the bytes a store writes), halt (ECALL / EBREAK). Open the CPU IC and build the datapath; the C / C++ program window loads programs into it as into the template.",
+      "labels": {}
+    },
+    "rv32i_expansion": {
+      "name": "RV32I Expansion Bus Example",
+      "description": "The RV32I processor template with a peripheral of your own kind on its expansion bus. MMIO addresses with bit 12 set (0xF000_1000 to 0xF000_1FFF) go to the expansion connector at the right: eight chip selects EXP_CS0..EXP_CS7 (slot n at 0xF000_1000 + 0x200 * n), the word register EXP_A (address bits 8:2), the store data EXP_WD, the byte enables EXP_BE, the strobes EXP_WR / EXP_RD, EXP_CLK, EXP_RST, and the read data EXP_Q0..EXP_Q7 (a slot with nothing on it reads 0). Slot 0 holds the EXP DEMO IC, built from a register, a counter, gates and a multiplexer: +0 LEDS (the LED bar), +4 TIMER (an 8-bit counter of clock cycles). Load the \"Expansion Bus\" sample from the C / C++ program window; docs/expansion-bus.md shows how to build and attach your own peripheral.",
+      "labels": {}
+    },
+    "rv32i_uart": {
+      "name": "RV32I + UART Terminal",
+      "description": "The RV32I processor template with the built-in UART attached through its expansion bus, the way you attach any chip: connector tunnels and a little glue logic on the top sheet. Slot 0 (0xF000_1000): +0 DATA (a store sends a byte; a load takes the oldest received byte), +4 STATUS (bit 0 RXAV, 1 TXRDY, 2 TXBUSY, 3 OVR, 4 FERR). Glue: WR = CS0 AND EXP_WR AND NOT A[0], RD = CS0 AND EXP_RD AND NOT A[0], a multiplexer on A[0] picks DATA or STATUS onto EXP_Q0. A Terminal on the UART's TX / RX (4 clock cycles a bit) shows the output; click its screen and type. The ROM holds the sample \"Serial Terminal\" compiled (uart.h: printf, getchar, a line editor). Guide: docs/expansion-bus.md, \"Attaching the built-in chips\".",
+      "labels": {}
+    },
+    "rv32i_vga_text": {
+      "name": "RV32I + VGA Text",
+      "description": "The RV32I Game Console with the built-in VGA text controller attached through its expansion bus: a 20 x 15 screen of character cells, a VGA timing generator (160 x 120 mode) and a VGA monitor, all on the CPU clock (one pixel a clock: 26,400 clocks a frame). The controller's own screen shows the text at once; at the few thousand clock cycles a second the console reaches, the monitor takes seconds a frame and you watch the beam draw it. The chip takes slots 4-7: the cells at 0xF000_1800 + 4 * i (slots 4-6), the registers CURSOR, STYLE, START, FILL at 0xF000_1E00 (slot 7). Glue: ADDR = CS6 CS5 EXP_A, RS = CS7, WE = (CS4 OR CS5 OR CS6 OR CS7) AND EXP_WR. The ROM holds the sample \"VGA Text\" compiled (vga_text.h): a counter, the switches and a menu (UP / DOWN, A). Guide: docs/expansion-bus.md, \"Attaching the built-in chips\".",
+      "labels": {}
+    },
+    "rv32i_tilesprite": {
+      "name": "RV32I + Tile & Sprite",
+      "description": "The RV32I Game Console with the built-in tile and sprite graphics processor attached through its expansion bus: a 256 x 240 picture of a scrolling tile map and up to 64 sprites, composed by the chip. Slot 2 (0xF000_1400) reaches the chip's registers (CTRL, STATUS, SCROLL_X, SCROLL_Y, VADDR, VDATA, LINE, FRAME, ID); the video memory is written through VADDR / VDATA. Glue: ADDR = EXP_A widened to 13 bits, WE = CS2 AND EXP_WR, DOUT widened to 32 bits onto EXP_Q2. The chip's beam draws a line a clock (264 clocks a frame), so the picture moves at the few thousand clock cycles a second the console reaches. The ROM holds the sample \"Tile & Sprite\" compiled (tilesprite.h): fly the plane with the joystick or the arrows. Guide: docs/expansion-bus.md, \"Attaching the built-in chips\".",
+      "labels": {}
+    },
+    "rv32i_brick_1": {
+      "name": "Brick Game 1/6: Processor and Memory",
+      "description": "Step 1 of building a classic handheld brick game from scratch. The RV32I CPU IC with a 64 KB program ROM (IMEM) and a 64 KB data RAM (DMEM, 0x1000_0000). A 4-to-16 decoder on address bits 31:28 picks the region: output 1 the RAM, output 15 the I/O (0xF000_0000). Every store to the I/O region writes one 10-bit register shown on a row of 10 dots. The device clock runs at its own 5 kHz. The ROM already holds the sample \"Brick 1: LED Row\" compiled; open it in the C / C++ program window to read or change it. Guide: docs/brick-game.md.",
+      "labels": {}
+    },
+    "rv32i_brick_2": {
+      "name": "Brick Game 2/6: The Play Field",
+      "description": "Step 2: the 10 x 20 dot field. A 5-to-32 decoder on address bits 6:2, enabled by \"a store to the I/O region\", gives one write strobe per I/O slot; slots 0-19 are 20 row registers of 10 bits driving the field's rows (bit 9 the left dot). One store updates a whole row. Its ROM holds the sample \"Brick 2: Falling Piece\" compiled.",
+      "labels": {}
+    },
+    "rv32i_brick_3": {
+      "name": "Brick Game 3/6: Buttons and Time",
+      "description": "Step 3: input. The six buttons (LEFT RIGHT ROTATE DOWN DROP START) are KEYS at slot 30 and a cycle counter is TIMER at slot 31; address bit 2 picks between them, and the region decides whether a load reads the RAM or the I/O. Its ROM holds the sample \"Brick 3: Move a Piece\" compiled.",
+      "labels": {}
+    },
+    "rv32i_brick_4": {
+      "name": "Brick Game 4/6: Score Digits",
+      "description": "Step 4: numbers. SCORE (slot 24, 6 digits), HI-SCORE (25, 6 digits), LEVEL (26, 2 digits) and LINES (27, 4 digits): registers on hex digits, written in BCD (one decimal digit per 4 bits). Its ROM holds the sample \"Brick 4: BCD Counters\" compiled.",
+      "labels": {}
+    },
+    "rv32i_brick_5": {
+      "name": "Brick Game 5/6: Sound",
+      "description": "Step 5: the SOUND register (slot 28: bit 4 on, bits 3:0 the note) and the buzzer. Its ROM holds the sample \"Brick 5: Button Notes\" compiled.",
+      "labels": {}
+    },
+    "rv32i_brick_6": {
+      "name": "Brick Game 6/6: Complete Device",
+      "description": "The complete handheld brick game: the 10 x 20 field, the 4 x 4 NEXT matrix (slots 20-23), SCORE, HI-SCORE, LEVEL and LINES digits, six buttons and a buzzer, all on the RV32I CPU's memory-mapped I/O, no graphics chip. The device clock runs at 5 kHz; the game runs 30 frames a second. The ROM already holds the sample \"Brick 6: Brick Game\" compiled, so it plays at once: START begins, LEFT / RIGHT choose the level first.",
       "labels": {}
     },
     "own_isa_cpu": {
@@ -461,6 +700,11 @@
     "sub_rv32i_bus_v1": {
       "name": "RV32I Bus Decoder",
       "description": "Address decoder: RAM at 0x1000_0000, MMIO at 0xF000_0000 (register = address bits 4:2), with a write enable for each.",
+      "labels": {}
+    },
+    "sub_rv32i_expdemo_v1": {
+      "name": "Expansion Demo: LEDs + Timer",
+      "description": "A peripheral for the RV32I expansion bus: +0 LEDS (write bits 7:0, read back), +4 TIMER (an 8-bit counter of clock cycles; write loads it). Wire CS to EXP_CSn and Q to EXP_Qn.",
       "labels": {}
     }
   }

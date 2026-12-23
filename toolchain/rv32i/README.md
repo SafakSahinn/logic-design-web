@@ -8,9 +8,14 @@ app, so the programs you build with them are yours.
 | --- | --- |
 | `crt0.S` | Start-up code: sets the stack, clears `.bss`, runs the global constructors (`.init_array`), calls `main` and writes its return value to EXIT. |
 | `lds-rv32i.ld` | Linker script. `.text` goes to the ROM at 0. `.rodata`, `.init_array`, `.data`, `.bss` and the stack go to the RAM at `0x1000_0000`. |
-| `lds-rt.c` | Run-time functions, because RV32I has no M extension: 32 and 64-bit multiply and divide, 64-bit shifts, `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, and the C++ stubs. |
-| `lds.h` | The template's I/O: `putchar`, `puts`, `print`, `print_int`, `print_hex`, `out`, `out_decimal`, `switches`, `cycles`, `exit`. The game console's I/O: `draw_pixel`, `fill_rect`, `clear_screen`, `read_input`, `read_input_raw`, `play_tone`, `stop_tone`, and the timing helpers `wait_until`, `wait_cycles`, `frame_wait`. |
+| `lds-rt.c` | Run-time functions, because RV32I has no M extension: 32 and 64-bit multiply and divide, 64-bit shifts, `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `lds_vprintf` (the formatter of `printf`), and the C++ stubs. |
+| `lds.h` | The template's I/O: `putchar`, `puts`, `print`, `print_int`, `print_hex`, `printf`, `out`, `out_decimal`, `switches`, `cycles`, `exit`. The game console's I/O: `draw_pixel`, `fill_rect`, `clear_screen`, `read_input`, `read_input_raw`, `play_tone`, `stop_tone`, and the timing helpers `wait_until`, `wait_cycles`, `frame_wait`. The expansion bus: `EXP_BASE`, `EXP_CS(n)`, `EXP_REG(n, r)`, `expansion_write`, `expansion_read`. |
+| `g3d.h` | The game console's 3D graphics chip: `g3d_clear`, `g3d_colour`, `g3d_rot` (and `_x` / `_y` / `_z`), `g3d_scale`, `g3d_pos` (and `_x` / `_y` / `_z`), `g3d_draw`, `g3d_vertex`, `g3d_triangle`, `g3d_present`, `g3d_cmd`, the shape, mode and command constants and `G3D_RGB`. |
+| `uart.h` | The UART on the expansion bus (the RV32I + UART Terminal preset, slot 0): `uart_putc`, `uart_getc`, `uart_poll`, `uart_flush`, `uart_puts`, `uart_gets`, and, included before `lds.h`, `putchar` / `printf` on the UART and `getchar`. |
+| `vga_text.h` | The VGA text controller on the expansion bus (the RV32I + VGA Text preset, slots 4-7): `vga_put`, `vga_print`, `vga_print_uint`, `vga_clear`, `vga_clear_row`, `vga_scroll`, `vga_cursor`, `vga_cursor_style`, the 16 colours. |
+| `tilesprite.h` | The tile and sprite graphics processor on the expansion bus (the RV32I + Tile & Sprite preset, slot 2): `ts_poke`, `ts_peek`, `ts_write`, `ts_fill`, `ts_color`, `ts_palette`, `ts_tile`, `ts_map`, `ts_sprite`, `ts_sprite_move`, `ts_scroll`, `ts_frame`, `ts_wait_frame`, `ts_wait_vblank`. |
 | `string.h` | Declarations of the memory and string functions in `lds-rt.c`. |
+| `new`, `initializer_list`, `utility` | The few C++ library headers a freestanding program needs: placement `new` (and `std::launder`), `std::initializer_list`, and `std::move`, `std::forward`, `std::swap`. |
 | `build.json` | The compiler flags. The app and the tests both read this file. |
 
 ## Memory map
@@ -23,7 +28,8 @@ the MMIO. That is why read-only data lives in the RAM. The loader writes the RAM
 | --- | --- | --- |
 | `0x0000_0000` | 64 KB | ROM: code |
 | `0x1000_0000` | 64 KB | RAM: data, then the stack from the top down |
-| `0xF000_0000` | | MMIO: `+0` OUT, `+4` TTY, `+8` switches, `+C` cycle counter, `+10` EXIT |
+| `0xF000_0000` | | MMIO: `+0` OUT, `+4` TTY, `+8` switches, `+C` cycle counter, `+10` EXIT (address bit 12 = 0) |
+| `0xF000_1000` | 4 KB | The expansion bus (address bit 12 = 1): slot n (chip select `EXP_CSn`) at `0xF000_1000 + 0x200 * n`, n = 0..7, each up to 128 word registers. A slot with no peripheral reads 0 and ignores stores. See [the expansion bus guide](../../docs/expansion-bus.md). |
 
 The RV32I Game Console preset adds three registers. On the plain template a write to them does nothing and a read
 gives undefined bits.
@@ -33,6 +39,15 @@ gives undefined bits.
 | `+14` VIDEO | the screen size, `width \| height << 8` (32 x 32) | one pixel: `colour << 16 \| y << 8 \| x`, 16 colours (`LDS_BLACK` ... `LDS_WHITE`) |
 | `+18` INPUT / TONE | the buttons LEFT, RIGHT, UP, DOWN, A, B in bits 0-5, the joystick X in bits 11:8 and Y in 15:12 | the buzzer: bit 4 on, bits 3:0 the note |
 | `+1C` CLEAR | 0 | blanks the screen |
+
+It also has a 3D graphics chip (the "3D GPU" part, 128 x 128, 16-bit RGB 5-6-5 colours) on the write side of `+C`,
+the cycle counter's register: a load there still reads `cycles()`, and a store gives the chip one command on the
+clock edge, the command in bits 19:16 and its argument in bits 15:0 (`g3d.h`). The MMIO register number is address
+bits 4:2, so `+C` was the one register a store left unused (`+20` would reach OUT again). On the plain template the
+store does nothing.
+
+Address bits 27:13 of the MMIO region are not decoded: the built-in registers repeat every 32 bytes while bit 12 is
+0, and the expansion window repeats every 4 KB while it is 1. Use the addresses above.
 
 One instruction takes one clock cycle, and the circuit runs a few thousand of them a second. A game should draw only
 the cells that change and take its pace from `cycles()`.
@@ -48,9 +63,32 @@ clang --target=riscv32-unknown-elf -march=rv32i -mabi=ilp32 -ffreestanding -nost
 
 For C++ sources, add `-fno-exceptions -fno-rtti -fno-threadsafe-statics`.
 
+## C++
+
+A program is C++ when any of its sources ends in `.cc`, `.cpp` or `.cxx`; C and C++ files can be mixed (a C
+function called from C++ needs `extern "C"` on its declaration). The build adds `-fno-exceptions -fno-rtti
+-fno-threadsafe-statics` and uses clang's default standard, C++17. This is the subset that works:
+
+| Works | How |
+| --- | --- |
+| Classes, inheritance, constructors and destructors, references, namespaces, operator overloading | as usual |
+| Constructors of globals and `static` members | `crt0` runs `.init_array` before `main`, in declaration order within a file (`__attribute__((init_priority(N)))` orders them across files) |
+| Function-local `static` objects | built on first use, guarded by a plain flag (one thread, so no lock) |
+| Virtual functions, pure virtual classes, virtual destructors | a call to a pure or deleted virtual function ends the program with exit code -1 |
+| Templates, `constexpr`, `auto`, `enum class`, `static_assert`, structured bindings, `if constexpr` | compile-time features, no run-time support needed |
+| Lambdas, with or without captures | a lambda is an ordinary object; pass it to a template parameter (there is no `std::function`). A lambda without captures converts to a function pointer. |
+| `std::initializer_list`, range-for over a braced list | `#include <initializer_list>` |
+| `std::move`, `std::forward`, `std::swap` | `#include <utility>` |
+| Objects in static storage built later | placement new: `#include <new>`, then `new (room) Thing(...)` in an `alignas(Thing) unsigned char room[sizeof(Thing)]` |
+
+What does not work: exceptions (`throw`, `try`), RTTI (`dynamic_cast`, `typeid`), the heap (`new T` without a place,
+`delete` of such an object: the link fails with an undefined `operator new`), threads, and the rest of the C++
+standard library (`std::vector`, `std::string`, `std::function`, `<iostream>`, `<algorithm>`, ...). `<cstdint>` and
+`<cstddef>` are not there either; include `<stdint.h>` and `<stddef.h>`.
+
 ## Limits
 
-- There is no C library: no `printf` and no `malloc`. Use the functions in `lds.h`.
+- There is no C library: no `malloc`, no `scanf`, no floating-point `printf`. Use the functions in `lds.h` (its `printf` handles integers, characters and strings).
 - In C++, write `int main()`. `lds.h` declares it `extern "C"`, so `crt0` can call it.
-- C++ has no exceptions, no RTTI and no heap. `operator delete` is an empty stub. Destructors of globals never run, because the program ends at EXIT.
+- C++ has no exceptions, no RTTI and no heap (see above). `operator delete` is an empty stub. Destructors of globals never run, because the program ends at EXIT.
 - Division by zero and `INT_MIN / -1` give the RISC-V M extension results: `x / 0 = -1`, `x % 0 = x`.

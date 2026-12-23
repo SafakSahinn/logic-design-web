@@ -294,6 +294,195 @@
         "g3d_chip": "3D Grafik Çipi (128x128)"
       }
     },
+    "vga_test_pattern": {
+      "name": "VGA: Zamanlama Üreteci, Kare Tamponu ve Monitör (Test Deseni)",
+      "description": "Eksiksiz bir VGA hattı. VGA zamanlama üreteci 80x60 öğretim kipinde pikselleri (X) ve satırları (Y) sayar, her saatte bir piksel, ve HS ile VS eşzamanlama darbelerini üretir. X ve Y birlikte bir kare tamponu ROM'unun adresidir (Y üst bitlerde, böylece bir satır 128 sözcüktür ve çarpıcı gerekmez); 12 bitlik sözcüğü renktir, 4'er bitlik R, G ve B'ye ayrılır. VGA monitör, kablodaki gerçek bir monitör gibi yalnız HS, VS ve renkleri alır: eşzamanlama kutbunu bulur, satır ve kare uzunluklarını ölçer, iki kararlı kareden sonra kilitlenir ve resmi gösterir: renk çubukları, gri geçiş, kırmızı / yeşil / mavi geçişler ve en dış piksellerde beyaz bir çerçeve. ROM görünen alanın dışında 0 tutar, böylece boşluklar ve darbeler siyah kalır. Karenin tamamını boşluklar ve darbelerle görmek için monitörün görünümünü Sinyal yapın. En yüksek hız için hızlı simülasyonda çalıştırın (Simülasyon menüsü): bir kare 6600 saattir.",
+      "labels": {
+        "vtp_clk": "Piksel saati",
+        "vtp_gen": "VGA zamanlama (80x60)",
+        "vtp_fb": "Kare tamponu ROM (8K x 12)",
+        "vtp_mon": "VGA monitör"
+      }
+    },
+    "vga_text_demo": {
+      "name": "VGA: Sıralayıcıyla Yazılan Metin Denetleyicisi",
+      "description": "VGA metin denetleyicisi bir karakter belleği (hücre başına karakter kodu + ön plan + arka plan rengi), bir yazıtipi ROM'u ve bir imleç tutar. Burada 7 bitlik bir sayaç, veri yolu yazmalarından oluşan bir ROM'da bir kez ilerler (her 27 bitlik sözcükten WE, RS, ADDR, DATA ayrılır): ilki ekranı mavi üstüne beyazla doldurur (yazmaç 3), sonrakiler satırları, blok olarak 16 rengi ve bir kutu çizgisini yazar, son ikisi imleci istemin arkasına koyup yanıp söndürür. Sayaç sonra sonunda kalır (0 sözcükleri: WE = 0); düğme her şeyi yeniden yazar. Denetleyici ekranını gövdesinde gösterir; 160x120 kipindeki VGA zamanlama üreteci ona piksel koordinatlarını (PX / PY) verir ve o pikselin R / G / B rengi üretecin HS / VS'siyle VGA monitöre gider: gerçek bir metin kipinin her piksel için yaptığı budur (sayaçlardan hücre -> karakter belleği -> yazıtipi ROM'u -> bit -> renk). Hızlı simülasyonda çalıştırın: bir kare 26400 saattir.",
+      "labels": {
+        "vtx_clk": "Piksel saati",
+        "vtx_again": "Yeniden yaz",
+        "vtx_seq": "Sıralayıcı",
+        "vtx_prog": "Yazma ROM'u",
+        "vtx_gen": "VGA zamanlama (160x120)",
+        "vtx_txt": "VGA metin denetleyicisi (20x15)",
+        "vtx_mon": "VGA monitör"
+      }
+    },
+    "vga_timing_gates": {
+      "name": "Kapılarla VGA 1: Sayaç ve Karşılaştırıcılarla Zamanlama Üreteci",
+      "description": "Yalnız standart parçalardan kurulmuş VGA zamanlama üreteci: yaptığı her şeyi görebilir ve kendiniz kurabilirsiniz. X sayacı bir satırın piksellerini 0..99 sayar ve başa döner (en büyük değeri 99'a ayarlı); Y sayacı satır başına bir kez, X en büyük değerindeyken sayar (X'in taşması Y'nin sayma girişine), 0..65. Sabitlerle karşılaştıran altı işaretsiz karşılaştırıcı sayaçları çözer: HS = (X < 82) VEYA DEĞİL (X < 94) yalnız 12 piksellik darbe sırasında 0'dır (negatif kutup), VS aynı şekilde 61. satır için, DE = (X < 80) VE (Y < 60) görünen piksellerde 1'dir. Renk sayaçlardan gelir (R = X'in 6-3 bitleri, G = Y'nin 5-2 bitleri, B = 8) ve DE ile VE'lenir, böylece boşluklar siyah kalır. VGA monitör 80x60 kipini tanır. docs/vga-from-gates.tr.md her adımı anlatır.",
+      "labels": {
+        "vtg_clk": "Piksel saati",
+        "vtg_cnt_x": "X sayacı (0-99)",
+        "vtg_cnt_y": "Y sayacı (0-65)",
+        "vtg_mon": "VGA monitör"
+      }
+    },
+    "vga_text_gates": {
+      "name": "Kapılarla VGA 2: ROM'lar ve Bit Seçiciyle Metin Kipi",
+      "description": "Standart parçalardan kurulmuş 20x15 metin kipi. 1. bölümün zamanlama üreteci burada bir IC'dir (160x120 kipinde; sayaçlarını ve karşılaştırıcılarını görmek için açın). X sütuna (7-3 bitleri) ve karakter içindeki piksele (2-0 bitleri), Y satıra (6-3 bitleri) ve piksel satırına (2-0 bitleri) ayrılır. Satır ve sütun karakter ROM'unu adresler (satır x 32 + sütun), onun kodu ve piksel satırı yazıtipi ROM'unu adresler (kod x 8 + satır, piksel satırı başına bir bayt, en soldaki piksel 7. bitte), bir bit seçici de o baytın 7 - px bitini seçer (DEĞİL kapısı px'i 7 - px yapar). DE ile VE'lenen bit R, G ve B'de beyaz ya da siyah olur. Gerçek donanım yazıtipi baytını her 8 pikselde bir kaydırmalı yazmaca yükler ve her saatte bir bit çıkarır; bit seçici aynı pikseli boru hattı gecikmesi olmadan verir. Sonuç, yerleşik VGA metin denetleyicisininkiyle piksel piksel ve saat saat aynıdır (birim testleri bunu denetler).",
+      "labels": {
+        "vtt_clk": "Piksel saati",
+        "vtt_tim": "VGA zamanlama (IC, 160x120)",
+        "vtt_chars": "Karakter ROM'u (512 x 8)",
+        "vtt_font": "Yazıtipi ROM'u (2048 x 8)",
+        "vtt_mon": "VGA monitör"
+      }
+    },
+    "terminal_uart_hello": {
+      "name": "Terminal: UART \"Hello\" Gönderiyor (Seri Monitör)",
+      "description": "8 bitlik bir sayaç, her sözcüğünde bir karakter olan bir mesaj tutan ROM'u adım adım okur (8. bit karakteri işaretler, 0 mesajı bitirir). Sözcük bir karakterken ve UART'ın TX FIFO'sunda yer varken (TXRDY) VE kapısı WR verir: UART DIN'deki baytı alır, sayaç ilerler. UART her baytı TX'ten 8N1 çerçevesi olarak, bit başına 4 saat çevrimiyle gönderir; Terminal'in kendi UART'ı RX'ten alır ve ekrana yazar. Mesajda ANSI kaçış dizileri var (kalın yeşil için ESC[1;32m, sıfırlamak için ESC[0m), bu yüzden bir kısmı renkli. Düğme sayacı, UART'ı ve ekranı temizler, mesaj yeniden gider. Terminalin ekranına tıklayıp yazın: yazdıklarınız UART'ın RX FIFO'suna gider (RXAV yanar).",
+      "labels": {
+        "th_clk": "Saat (1 kHz)",
+        "th_again": "Yeniden Gönder",
+        "th_vcc": "Yukarı Say",
+        "th_cnt": "Karakter Sayacı",
+        "th_rom": "Mesaj ROM'u",
+        "th_split": "Karakter / Geçerli",
+        "th_and": "WR = Geçerli · TXRDY",
+        "th_byte": "DIN",
+        "th_uart": "UART (bit başına 4 çevrim)",
+        "th_term": "Terminal"
+      }
+    },
+    "terminal_uart_echo": {
+      "name": "Terminal: UART Üzerinden Yankı",
+      "description": "Terminalin ekranına tıklayıp yazın. Her tuş Terminal'in TX'inden 8N1 çerçevesi olarak UART'ın RX'ine gider; bitiş biti gelince bayt RX FIFO'sunda bekler ve RXAV yanar. Bekleyen bir bayt varken ve TX FIFO'sunda yer varken (TXRDY) VE kapısı aynı saat kenarında RD ve WR verir: bayt RX FIFO'sundan çıkar, DOUT -> DIN üzerinden TX FIFO'suna girer ve UART onu Terminal'e geri gönderir, o da ekranına yazar (yerel yankı kapalı; gördüğünüz devreden geri gelendir). Osiloskop terminalden gelen hattı (1), UART'ın örnekleme sinyali SMP'yi (2: her bitin ortasında bir darbe) ve geri dönen hattı (3) gösterir.",
+      "labels": {
+        "te_clk": "Saat (1 kHz)",
+        "te_and": "RD = WR = RXAV · TXRDY",
+        "te_byte": "Alınan Bayt",
+        "te_uart": "UART (bit başına 4 çevrim)",
+        "te_term": "Terminal",
+        "te_osc": "1 Terminal TX  2 SMP  3 UART TX"
+      }
+    },
+    "uart_gates_tx": {
+      "name": "Kapılarla UART, Adım 1: Verici",
+      "description": "Yalnızca standart parçalarla kurulmuş bir UART vericisi: düğmeye her basışta 8 anahtardaki baytı bir Terminal'e gönderir (bit başına 4 saat çevrimi, 8N1). Bir D flip-flop ve bir VE kapısı bir basışı tek bir WR darbesine çevirir. BUSY bir J-K flip-flop'tur: J = WR çerçeveyi yalnız boştayken başlatır, K = DONE bitirir. START = WR · BUSY değil, 10 katlı kaydırmalı yazmaca çerçeveyi yükler (bitiş 1, veri bitleri 7..0, başlangıç 0 OUT'u süren son katta) ve sayaçları sıfırlar. BUSY iken 2 bitlik baud sayacı 0-3 sayar; 3'teki eldesi ve BUSY her 4 çevrimde bir TICK verir: yazmaç sıradaki biti dışarı kaydırır, 4 bitlik bit sayacı sayar. Sayı 9 iken gelen TICK, DONE'dur: bitiş biti 4 çevrimini doldurmuştur. TX = OUT + BUSY değil, böylece hat 1'de bekler. Lamba READY'yi (BUSY değil) gösterir. Dalga biçimi UART parçasınınkiyle bit bit aynıdır. Bkz. docs/uart-from-gates.tr.md.",
+      "labels": {
+        "gt_clk": "Saat (1 kHz)",
+        "gt_byte": "Gönderilecek Bayt",
+        "gt_send": "Gönder",
+        "gt_edge": "Önceki Basış",
+        "gt_wr": "WR (Tek Darbe)",
+        "gt_ready": "READY",
+        "gt_term": "Terminal",
+        "gt_tx_busy": "BUSY (J=WR, K=DONE)",
+        "gt_tx_start": "START",
+        "gt_tx_baud": "Baud Sayacı (0-3)",
+        "gt_tx_tick": "TICK",
+        "gt_tx_bits": "Bit Sayacı (0-9)",
+        "gt_tx_last": "Sayı = 9",
+        "gt_tx_done": "DONE",
+        "gt_tx_dsplit": "Veri Bitleri",
+        "gt_tx_sr": "Çerçeve Kaydırmalı Yazmacı (10)",
+        "gt_tx_out": "TX"
+      }
+    },
+    "uart_gates_rx": {
+      "name": "Kapılarla UART, Adım 2: Alıcı",
+      "description": "Yalnızca standart parçalarla kurulmuş bir UART alıcısı: terminalin ekranına tıklayıp yazın; her tuş 8N1 çerçevesi olarak gelir (bit başına 4 saat çevrimi), problda (DOUT) görünür ve Oku'ya basana kadar RXAV'yi yakar. Boştayken RX'teki 0 bir başlangıç bitidir: START = RX değil · BUSY değil, BUSY'yi (J-K flip-flop) kurar ve 2 bitlik baud sayacına 2 yükler; böylece eldesi 2 çevrim sonra, başlangıç bitinin ortasında, sonra her 4 çevrimde bir gelir: SAMPLE = elde · BUSY. Her SAMPLE, RX'i 9 katlı kaydırmalı yazmaca kaydırır ve bit sayacını sayar (0 başlangıç, 1-8 veri, 9 bitiş). Sayı 9 iken gelen SAMPLE, END'dir: veri yazmacı 8 veri bitini kaydırmalı yazmaçtan alır, RXAV yanar, BUSY sıfırlanır. Terminal yerel yankı yapar, yazdığınızı görürsünüz. Bkz. docs/uart-from-gates.tr.md.",
+      "labels": {
+        "gr_clk": "Saat (1 kHz)",
+        "gr_term": "Terminal (Yerel Yankı)",
+        "gr_read": "Oku (RD)",
+        "gr_dout": "DOUT",
+        "gr_rxav": "RXAV",
+        "gr_rx_not": "RX değil",
+        "gr_rx_busy": "BUSY (J=START, K=END)",
+        "gr_rx_start": "START",
+        "gr_rx_two": "2",
+        "gr_rx_baud": "Baud Sayacı (2'den)",
+        "gr_rx_sample": "SAMPLE",
+        "gr_rx_bits": "Bit Sayacı (0-9)",
+        "gr_rx_last": "Sayı = 9",
+        "gr_rx_end": "END",
+        "gr_rx_sr": "RX Kaydırmalı Yazmacı (9)",
+        "gr_rx_join": "Veri Bitleri",
+        "gr_rx_data": "Veri Yazmacı",
+        "gr_rx_av": "RXAV (J=END, K=RD)"
+      }
+    },
+    "uart_gates_echo": {
+      "name": "Kapılarla UART, Adım 3: Yankı",
+      "description": "2. adımın alıcısı ve 1. adımın vericisi birlikte, yalnızca standart parçalarla: terminalin ekranına tıklayıp yazın, her tuş devreden geçip geri gelir (terminalin yerel yankısı kapalı). Bir bayt alınmışken (RXAV) ve verici boştayken (READY) VE kapısı tek bir darbe verir; bu darbe alıcı için RD, verici için WR'dir: veri yazmacındaki bayt vericinin DIN'i olur. UART parçasıyla kurulan aynı devre Terminal: UART Üzerinden Yankı örneğidir. Bkz. docs/uart-from-gates.tr.md.",
+      "labels": {
+        "ge_clk": "Saat (1 kHz)",
+        "ge_term": "Terminal",
+        "ge_echo": "RD = WR = RXAV · READY",
+        "ge_rx_busy": "RX BUSY",
+        "ge_rx_baud": "RX Baud Sayacı",
+        "ge_rx_bits": "RX Bit Sayacı",
+        "ge_rx_sr": "RX Kaydırmalı Yazmacı",
+        "ge_rx_data": "Alınan Bayt",
+        "ge_rx_av": "RXAV",
+        "ge_tx_busy": "TX BUSY",
+        "ge_tx_baud": "TX Baud Sayacı",
+        "ge_tx_bits": "TX Bit Sayacı",
+        "ge_tx_sr": "TX Çerçeve Yazmacı",
+        "ge_tx_out": "TX"
+      }
+    },
+    "tilesprite_seaside_demo": {
+      "name": "Karo ve Hareketli Nesne Grafik İşlemcisi: Deniz Kıyısı",
+      "description": "Bir karo ve hareketli nesne grafik işlemcisi kayan bir deniz kıyısı gösterir: karo haritasında gökyüzü ve bulutlar, adalar, deniz ve kumsal, üstünde yedi hareketli nesne (güneş, iki martı, zıplayan bir balık ve yelkenli bir tekne). Görüntü belleğinde paletler, karolar, harita ve nesne tablosu hazırdır, tıpkı bir oyun kartuşunun grafiklerini getirmesi gibi; devre yalnızca çipin yolu üzerinden nesneleri oynatır. Saatle sayan 4 bitlik bir adım sayacı ile çipin VBLANK çıkışıyla sayan 8 bitlik bir kare sayacı, 4096 sözcüklük bir ROM'un adresinde birleşir: her karenin 16 yol yazmasından oluşan bir bloğu vardır (bit 28-16 ADDR, bit 15-0 DATA: kaydırma, martıların konumu ve kanat karoları, balık ve tekne); blok, sonraki dikey boşluk kare sayacını ilerletene kadar tekrar tekrar yazılır. Çip resmi her dikey boşlukta kilitler, bu yüzden kare hiç yırtılmaz. Önceliklere dikkat edin: güneş arka planın arkasındadır, bulutlar önünden geçer (ve nesne 0 çarpma bayrağını, STATUS bit 2'yi 1 yapar); balık da arka planın arkasındadır, suyun altında gizlenir, yalnızca havadayken görünür ve dönüşte baş aşağı çevrilir. Işın saatte 8 satır, karede 33 saat ilerler: 1000 Hz'de saniyede yaklaşık 30 kare. Düğme çipi ve iki sayacı sıfırlar.",
+      "labels": {
+        "ts_clk": "Saat (CLK)",
+        "ts_rst": "Baştan Başla (RST)",
+        "ts_we": "Yazma İzni (WE=1)",
+        "ts_step": "Yazma Adımı (0-15)",
+        "ts_frame": "Kare Sayacı (VBLANK)",
+        "ts_join": "Kare / Adım",
+        "ts_rom": "Hareket Programı ROM'u (256 kare x 16)",
+        "ts_split": "DATA / ADDR",
+        "ts_chip": "Karo ve Nesne Grafik İşlemcisi (256x240)"
+      }
+    },
+    "tilesprite_ref_step1": {
+      "name": "Standart Parçalardan Karo ve Nesne Görüntüsü, Adım 1: Işın ve Karo Arka Planı",
+      "description": "Bir karo görüntü çipinin arka plan katmanı, yalnızca standart parçalardan kurulmuş hali (karo ve hareketli nesne grafik işlemcisinin küçültülmüş başvuru tasarımı; docs/tile-sprite-reference.md). İki 6 bitlik sayaç ışındır: X her saatte, Y ise X başa döndüğünde (X'in elde çıkışı) sayar. Işının üst bitleri bir karo haritası girdisini seçer (8 x 8 karo, Harita ROM adresi = {Y[5:3], X[5:3]}); karo numarası ve karo içindeki satır Y[2:0], Desen ROM'unda 16 bitlik bir satır seçer (8 piksel, her biri 2 bit); bir bit seçici o satırın X[2:0]. pikselini seçer (i. piksel 2i+1:2i bitlerinde) ve Palet ROM'u 2 bitlik rengi 12 bit RGB'ye çevirir. RGB video her saat kenarında bu rengi (X, Y)'ye boyar; bir kare 64 x 64 = 4096 saat sürer. Harita ya da Desen ROM'unda bir sözcüğü değiştirin, resmin bir sonraki geçişte değiştiğini görün.",
+      "labels": {
+        "tsr1_clk": "Piksel Saati",
+        "tsr1_x": "Işın X (sütun)",
+        "tsr1_y": "Işın Y (satır)",
+        "tsr1_map": "Karo Haritası ROM (8x8)",
+        "tsr1_pattern": "Desen ROM (16 karo x 8 satır)",
+        "tsr1_palette": "Palet ROM (8 renk)",
+        "tsr1_video": "Ekran (64x64 RGB Video)"
+      }
+    },
+    "tilesprite_ref_step2": {
+      "name": "Standart Parçalardan Karo ve Nesne Görüntüsü, Adım 2: Öncelikli İki Hareketli Nesne",
+      "description": "Adım 1'in arka planı ve iki 8 x 8 hareketli nesne, yine yalnızca standart parçalarla. Her nesne için iki çıkarıcı dx = X - SX ve dy = Y - SY verir; ikisi de borç vermiyor ve iki fark da 8'den küçükse ışın nesnenin kutusunun içindedir; bunu her eksen için 4 girişli bir NOR kapısı denetler (borç, bit 5, bit 4, bit 3). dy[2:0] nesnenin kendi ROM'unda bir satır, dx[2:0] o satırda bir piksel seçer (yine bir bit seçiciyle); renk 0 saydamdır, yani nesne kutunun içinde ve rengi 0 değilse görünür. İki çoklayıcı önceliği belirler: nesne 0, nesne 1'in önünde, ikisi de arka planın önünde; palet ROM'unun üst yarısı nesne renklerini tutar. Aynı saatle çalışan ve yalnızca karenin son pikselinde sayan (X ve Y elde çıkışlarının AND'i) bir kare sayacı nesne 0'ı her karede bir piksel kaydırır (eşzamanlı tasarım: mantıktan saat üretilmez); iki anahtar nesne 1'i taşır. Devre, aynı karolar, harita, palet ve nesne konumları için yerleşik karo ve hareketli nesne grafik işlemcisinin çizdiğinin aynısını çizer.",
+      "labels": {
+        "tsr2_clk": "Piksel Saati",
+        "tsr2_x": "Işın X (sütun)",
+        "tsr2_y": "Işın Y (satır)",
+        "tsr2_map": "Karo Haritası ROM (8x8)",
+        "tsr2_pattern": "Desen ROM (16 karo x 8 satır)",
+        "tsr2_palette": "Palet ROM (8 renk)",
+        "tsr2_video": "Ekran (64x64 RGB Video)",
+        "tsr2_frame": "Kare Sayacı",
+        "tsr2_s1x": "Nesne 1 X",
+        "tsr2_s1y": "Nesne 1 Y",
+        "tsr2_s0dx": "N0: X - SX",
+        "tsr2_s0dy": "N0: Y - SY",
+        "tsr2_s1dx": "N1: X - SX",
+        "tsr2_s1dy": "N1: Y - SY",
+        "tsr2_s0rom": "Nesne 0 ROM",
+        "tsr2_s1rom": "Nesne 1 ROM"
+      }
+    },
     "bus_split_join": {
       "name": "Çok Bitli: 8-Bit Veri Yolunu Bölme ve Birleştirme (Splitter)",
       "description": "8 bitlik bir veri yolu splitter ile iki 4 bitlik yarıma bölünür; her yarım 4 bitlik tek telle kendi Hex ekranına gider. Aynı yarımlar, batıya bakan bir splitter ile yer değiştirerek yeniden 8 bite birleştirilir (A5 → 5A). Splitter iki yönlüdür: aynı parça hem ayırır hem birleştirir.",
@@ -383,17 +572,67 @@
     },
     "rv32i_template": {
       "name": "RV32I İşlemci (tek çevrimli)",
-      "description": "Sekiz IC'den (program sayacı, komut çözücü, sabit üreteci, yazmaç dosyası, ALU, dal birimi, yükleme / saklama, adres çözücü) kurulmuş tek çevrimli bir RISC-V RV32I işlemci; 64 KB komut ROM'u ve 0x1000_0000'da 64 KB veri RAM'i. MMIO 0xF000_0000'da: +0 hex ekran, +4 TTY, +8 anahtarlar, +C çevrim sayacı, +10 EXIT (durdurur). Bir demo çalıştırır: Fibonacci sayıları ekranda ve TTY'de. Herhangi bir IC'yi açıp içini görebilir ya da değiştirebilirsin.",
+      "description": "Sekiz IC'den (program sayacı, komut çözücü, sabit üreteci, yazmaç dosyası, ALU, dal birimi, yükleme / saklama, adres çözücü) kurulmuş tek çevrimli bir RISC-V RV32I işlemci; 64 KB komut ROM'u ve 0x1000_0000'da 64 KB veri RAM'i. MMIO 0xF000_0000'da: +0 hex ekran, +4 TTY, +8 anahtarlar, +C çevrim sayacı, +10 EXIT (durdurur). 0xF000_1000'dan itibaren bir genişleme yolu (sağda EXP_ tünellerinden bir konnektörde sekiz yonga seçimi yuvası) kendi çevre birimlerini alır; RV32I Genişleme Yolu Örneği'ne bak. Bir demo çalıştırır: Fibonacci sayıları ekranda ve TTY'de. Herhangi bir IC'yi açıp içini görebilir ya da değiştirebilirsin.",
       "labels": {}
     },
     "rv32i_game": {
       "name": "RV32I Oyun Konsolu",
-      "description": "Oyun G/Ç'li RV32I işlemci şablonu: 32 x 32 ekran (16 renk), bir joystick, altı düğme (LEFT, RIGHT, UP, DOWN, A, B) ve bir buzzer. MMIO 0xF000_0000'da şablondaki gibi, ek olarak +14 VIDEO (bir piksel yaz: renk << 16 | y << 8 | x), +18 INPUT (düğmeleri ve joystick'i oku) / TONE (yaz: bit 4 açık, bit 3:0 nota), +1C CLEAR (yaz: ekranı sil). C / C++ program penceresinden bir oyun yükle (Örnekler: Yılan, Düşen Bloklar).",
+      "description": "Oyun G/Ç'li RV32I işlemci şablonu: 32 x 32 ekran (16 renk), bir joystick, altı düğme (LEFT, RIGHT, UP, DOWN, A, B) ve bir buzzer. MMIO 0xF000_0000'da şablondaki gibi, ek olarak +14 VIDEO (bir piksel yaz: renk << 16 | y << 8 | x), +18 INPUT (düğmeleri ve joystick'i oku) / TONE (yaz: bit 4 açık, bit 3:0 nota), +1C CLEAR (yaz: ekranı sil), ayrıca +0C'de bir 3B grafik çipi (3D GPU, 128 x 128; yaz: bir komut, cmd << 16 | data; okuma yine çevrim sayacını verir; g3d.h). 0xF000_1000'daki genişleme yolu burada da var (RV32I Genişleme Yolu Örneği'ne bak). C / C++ program penceresinden bir oyun yükle (Örnekler: Yılan, Düşen Bloklar, Tuğlalar (C++), 3B Şekiller, 3B Döndür).",
       "labels": {}
     },
     "rv32i_skeleton": {
       "name": "RV32I: Kendi İşlemcini Kur",
       "description": "RV32I şablonunun komut ROM'u, veri RAM'i, MMIO'su, saati ve reset'i; ortada senin kuracağın boş bir CPU IC'si. Uçları: giriş clk, rst, iData (iAddr'deki komut), dRead (dAddr'deki sözcük); çıkış iAddr (PC), dAddr, dWrite, we (saklama), byteMask (saklamanın yazdığı baytlar), halt (ECALL / EBREAK). CPU IC'sini açıp veri yolunu kur; C / C++ program penceresi programları şablondaki gibi buna yükler.",
+      "labels": {}
+    },
+    "rv32i_expansion": {
+      "name": "RV32I Genişleme Yolu Örneği",
+      "description": "Genişleme yolunda kendi türünden bir çevre birimi olan RV32I işlemci şablonu. Bit 12'si 1 olan MMIO adresleri (0xF000_1000 - 0xF000_1FFF) sağdaki genişleme konnektörüne gider: sekiz yonga seçimi EXP_CS0..EXP_CS7 (n. yuva 0xF000_1000 + 0x200 * n'de), kelime yazmacı EXP_A (adres bit 8:2), yazma verisi EXP_WD, bayt yetkileri EXP_BE, EXP_WR / EXP_RD darbeleri, EXP_CLK, EXP_RST ve okuma verisi EXP_Q0..EXP_Q7 (boş bir yuva 0 okur). 0. yuvada bir yazmaç, bir sayaç, kapılar ve bir çoklayıcıdan kurulu EXP DEMO IC'si var: +0 LEDS (LED çubuğu), +4 TIMER (saat çevrimlerini sayan 8 bitlik sayaç). C / C++ program penceresinden \"Genişleme Yolu\" örneğini yükle; kendi çevre birimini kurup bağlamak için docs/expansion-bus.tr.md'ye bak.",
+      "labels": {}
+    },
+    "rv32i_uart": {
+      "name": "RV32I + UART Terminal",
+      "description": "Yerleşik UART'ın genişleme yolu üzerinden bağlandığı RV32I işlemci şablonu; herhangi bir çipi bağladığın gibi: konnektör tünelleri ve üst sayfada biraz yapıştırıcı mantık. Yuva 0 (0xF000_1000): +0 DATA (yazma bir bayt gönderir; okuma alınan en eski baytı çeker), +4 STATUS (bit 0 RXAV, 1 TXRDY, 2 TXBUSY, 3 OVR, 4 FERR). Yapıştırıcı: WR = CS0 VE EXP_WR VE DEĞİL A[0], RD = CS0 VE EXP_RD VE DEĞİL A[0], A[0]'daki bir çoğullayıcı EXP_Q0'a DATA ya da STATUS'u verir. UART'ın TX / RX hatlarındaki bir Terminal (bit başına 4 saat çevrimi) çıktıyı gösterir; ekranına tıklayıp yaz. ROM'da \"Seri Terminal\" örneği derlenmiş olarak durur (uart.h: printf, getchar, satır düzenleyici). Rehber: docs/expansion-bus.tr.md, \"Yerleşik çipleri bağlamak\".",
+      "labels": {}
+    },
+    "rv32i_vga_text": {
+      "name": "RV32I + VGA Metin",
+      "description": "Yerleşik VGA metin denetleyicisinin genişleme yolu üzerinden bağlandığı RV32I Oyun Konsolu: 20 x 15 karakter hücreli bir ekran, bir VGA zamanlama üreteci (160 x 120 kipi) ve bir VGA monitör, hepsi işlemci saatiyle (saat başına bir piksel: kare başına 26.400 saat). Denetleyicinin kendi ekranı metni hemen gösterir; konsolun ulaştığı saniyede birkaç bin saat çevriminde monitör bir kareyi saniyelerde çizer, taramanın çizdiğini izlersin. Çip 4-7 yuvalarını kullanır: hücreler 0xF000_1800 + 4 * i'de (yuva 4-6), CURSOR, STYLE, START, FILL yazmaçları 0xF000_1E00'da (yuva 7). Yapıştırıcı: ADDR = CS6 CS5 EXP_A, RS = CS7, WE = (CS4 VEYA CS5 VEYA CS6 VEYA CS7) VE EXP_WR. ROM'da \"VGA Metin\" örneği derlenmiş olarak durur (vga_text.h): bir sayaç, anahtarlar ve bir menü (UP / DOWN, A). Rehber: docs/expansion-bus.tr.md, \"Yerleşik çipleri bağlamak\".",
+      "labels": {}
+    },
+    "rv32i_tilesprite": {
+      "name": "RV32I + Karo ve Sprite",
+      "description": "Yerleşik karo ve sprite grafik işlemcisinin genişleme yolu üzerinden bağlandığı RV32I Oyun Konsolu: çipin kendisinin oluşturduğu, kayan bir karo haritası ve en çok 64 sprite'tan 256 x 240'lık bir görüntü. Yuva 2 (0xF000_1400) çipin yazmaçlarına ulaşır (CTRL, STATUS, SCROLL_X, SCROLL_Y, VADDR, VDATA, LINE, FRAME, ID); görüntü belleği VADDR / VDATA üzerinden yazılır. Yapıştırıcı: ADDR = 13 bite genişletilmiş EXP_A, WE = CS2 VE EXP_WR, 32 bite genişletilmiş DOUT EXP_Q2'ye. Çipin taraması her saatte bir satır çizer (kare başına 264 saat); görüntü, konsolun ulaştığı saniyede birkaç bin saat çevriminde de hareket eder. ROM'da \"Karo ve Sprite\" örneği derlenmiş olarak durur (tilesprite.h): uçağı joystick ya da ok düğmeleriyle uçur. Rehber: docs/expansion-bus.tr.md, \"Yerleşik çipleri bağlamak\".",
+      "labels": {}
+    },
+    "rv32i_brick_1": {
+      "name": "Tuğla Oyunu 1/6: İşlemci ve Bellek",
+      "description": "Klasik el tipi tuğla oyununu sıfırdan kurmanın 1. adımı. RV32I işlemci IC'si, 64 KB program ROM'u (IMEM) ve 64 KB veri RAM'i (DMEM, 0x1000_0000). Adres bitleri 31:28 üzerindeki 4'ten 16'ya kod çözücü bölgeyi seçer: çıkış 1 RAM, çıkış 15 G/Ç (0xF000_0000). G/Ç bölgesine yapılan her yazma, 10 noktalık bir satırda görünen tek bir 10 bitlik yazmacı yazar. Cihaz saati kendi 5 kHz hızında çalışır. ROM, \"Tuğla 1: LED Satırı\" örneğinin derlenmiş halini zaten taşıyor; okumak ya da değiştirmek için C / C++ program penceresinde açın. Kılavuz: docs/brick-game.tr.md.",
+      "labels": {}
+    },
+    "rv32i_brick_2": {
+      "name": "Tuğla Oyunu 2/6: Oyun Alanı",
+      "description": "2. adım: 10 x 20 nokta alanı. Adres bitleri 6:2 üzerindeki, \"G/Ç bölgesine yazma\" ile etkinleşen 5'ten 32'ye kod çözücü her G/Ç yuvası için bir yazma sinyali verir; 0-19 yuvaları alanın satırlarını süren 10 bitlik 20 satır yazmacıdır (bit 9 en soldaki nokta). Tek bir yazma bütün bir satırı günceller. ROM'u \"Tuğla 2: Düşen Parça\" örneğinin derlenmiş halini taşır.",
+      "labels": {}
+    },
+    "rv32i_brick_3": {
+      "name": "Tuğla Oyunu 3/6: Düğmeler ve Zaman",
+      "description": "3. adım: giriş. Altı düğme (LEFT RIGHT ROTATE DOWN DROP START) 30. yuvada KEYS, bir çevrim sayacı 31. yuvada TIMER'dır; aralarında adres biti 2 seçer, bir okumanın RAM'den mi G/Ç'den mi yapılacağına bölge karar verir. ROM'u \"Tuğla 3: Parçayı Oynat\" örneğinin derlenmiş halini taşır.",
+      "labels": {}
+    },
+    "rv32i_brick_4": {
+      "name": "Tuğla Oyunu 4/6: Skor Haneleri",
+      "description": "4. adım: sayılar. SCORE (24. yuva, 6 hane), HISCORE (25, 6 hane), LEVEL (26, 2 hane) ve LINES (27, 4 hane): onaltılık hanelere bağlı yazmaçlar, BCD yazılır (4 bitte bir ondalık hane). ROM'u \"Tuğla 4: BCD Sayaçlar\" örneğinin derlenmiş halini taşır.",
+      "labels": {}
+    },
+    "rv32i_brick_5": {
+      "name": "Tuğla Oyunu 5/6: Ses",
+      "description": "5. adım: SOUND yazmacı (28. yuva: bit 4 açık, bit 3:0 nota) ve buzzer. ROM'u \"Tuğla 5: Düğme Notaları\" örneğinin derlenmiş halini taşır.",
+      "labels": {}
+    },
+    "rv32i_brick_6": {
+      "name": "Tuğla Oyunu 6/6: Tam Cihaz",
+      "description": "Tam el tipi tuğla oyunu: 10 x 20 alan, 4 x 4 NEXT matrisi (20-23. yuvalar), SCORE, HISCORE, LEVEL ve LINES haneleri, altı düğme ve buzzer; hepsi RV32I işlemcinin bellek eşlemeli G/Ç'sinde, grafik yongası yok. Cihaz saati 5 kHz; oyun saniyede 30 kare çalışır. ROM, \"Tuğla 6: Tuğla Oyunu\" örneğinin derlenmiş halini taşıyor, oyun hemen oynanır: START başlatır, önce LEFT / RIGHT seviyeyi seçer.",
       "labels": {}
     },
     "own_isa_cpu": {
@@ -461,6 +700,11 @@
     "sub_rv32i_bus_v1": {
       "name": "RV32I Adres Çözücü",
       "description": "Adres çözücü: RAM 0x1000_0000'da, MMIO 0xF000_0000'da (yazmaç = adres bitleri 4:2); her biri için yazma izni.",
+      "labels": {}
+    },
+    "sub_rv32i_expdemo_v1": {
+      "name": "Genişleme Örneği: LED + Sayaç",
+      "description": "RV32I genişleme yolu için bir çevre birimi: +0 LEDS (bit 7:0 yazılır, geri okunur), +4 TIMER (saat çevrimlerini sayan 8 bitlik sayaç; yazmak yükler). CS'yi EXP_CSn'ye, Q'yu EXP_Qn'ye bağla.",
       "labels": {}
     }
   }

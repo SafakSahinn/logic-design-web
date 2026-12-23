@@ -105,7 +105,9 @@
     "icDeleted": "Custom IC removed from the library.",
     "icSaved": "\"{{name}}\" ({{chipCode}}) added to the library!",
     "gpuLoaded": "RGB Video display loaded! Speed: {{targetHz}} Hz (drawing 🎨)",
+    "tileSpriteLoaded": "Tile & sprite graphics processor loaded! Speed: {{targetHz}} Hz (a scrolling seaside)",
     "graphics3dLoaded": "3D graphics chip loaded! Speed: {{targetHz}} Hz (rotating shapes 🧊)",
+    "vgaLoaded": "VGA circuit loaded in fast mode: {{targetHz}} Hz pixel clock; the monitor locks after two frames 🖥️",
     "musicLoaded": "Music kit loaded! Tempo: {{targetHz}} Hz (playing 🎵)",
     "oscillation": "Oscillation detected: the circuit does not settle, simulation stopped."
   },
@@ -288,7 +290,9 @@
     "presetParts": "{{parts}}p",
     "dragTip": "Click or drag onto the canvas",
     "myIcs": "My Custom ICs",
-    "editAppearance": "Edit appearance…"
+    "editAppearance": "Edit appearance…",
+    "collapse": "Collapse the library to an icon strip (Ctrl+B)",
+    "expand": "Expand the library (Ctrl+B)"
   },
   "status": {
     "running": "RUNNING",
@@ -564,6 +568,7 @@
     "escape": "Clear all selections / close dialogs",
     "kDoubleClick": "Double click",
     "rename": "Rename a part / display",
+    "toolbox": "Collapse / expand the component library",
     "tipLabel": "Tip:",
     "tip": " Click any input switch on the canvas to flip it between 0 and 1 at once, or click the minterm cells of the Karnaugh map to set the switches automatically.",
     "ok": "Got it"

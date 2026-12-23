@@ -172,10 +172,20 @@
     "pick": "Samples…",
     "title": "Replace the files with a sample program",
     "gameMark": "game console",
+    "expansionMark": "expansion bus",
+    "uartMark": "UART",
+    "vgaTextMark": "VGA text",
+    "tileSpriteMark": "tile & sprite",
     "confirm": "Replace your files with \"{{name}}\"? Your changes to them are lost (save them to disk first to keep them).",
     "replace": "Replace",
     "loaded": "Loaded the sample \"{{name}}\": compile it and load it into the circuit",
     "loadedGame": "Loaded the sample \"{{name}}\": it needs the RV32I Game Console circuit (Presets, Processor)",
+    "loadedExpansion": "Loaded the sample \"{{name}}\": it needs the RV32I Expansion Bus Example circuit (Presets, Processor)",
+    "loadedUart": "Loaded the sample \"{{name}}\": it needs the RV32I + UART Terminal circuit (Presets, Processor)",
+    "loadedVgaText": "Loaded the sample \"{{name}}\": it needs the RV32I + VGA Text circuit (Presets, Processor)",
+    "loadedTileSprite": "Loaded the sample \"{{name}}\": it needs the RV32I + Tile & Sprite circuit (Presets, Processor)",
+    "loadedBrick": "Loaded the sample \"{{name}}\": it needs the circuit \"Brick Game {{step}}/6\" (Presets, Processor)",
+    "brickMark": "Brick Game",
     "hello": {
       "name": "Hello",
       "description": "Text on the TTY and a number on the hex digits"
@@ -195,6 +205,58 @@
     "blocks": {
       "name": "Falling Blocks",
       "description": "A falling-block game with sounds: arrows move, A turns, B drops; full rows clear"
+    },
+    "shapes3d": {
+      "name": "3D Shapes",
+      "description": "The 3D graphics chip turns a triangle, a square, a pyramid and a cube"
+    },
+    "cube3d": {
+      "name": "3D Turn",
+      "description": "Turn a 3D shape with the arrows; A changes how it is drawn, B the shape"
+    },
+    "bricks": {
+      "name": "Bricks (C++)",
+      "description": "A brick-breaking game in C++ (classes, virtual functions, a template, lambdas): LEFT / RIGHT move the paddle, A serves"
+    },
+    "expansion": {
+      "name": "Expansion Bus",
+      "description": "Drives a peripheral of your own kind on the expansion connector: a running light on its LEDs, its timer read back"
+    },
+    "serial": {
+      "name": "Serial Terminal",
+      "description": "Hello, an echo and a tiny command line (help, echo, add, hex, out, sw, cycles, quit) over the UART on the expansion bus, with printf"
+    },
+    "vgaText": {
+      "name": "VGA Text",
+      "description": "A 20 x 15 text screen on a VGA monitor: a title, a counter, the switches and a menu worked with the buttons"
+    },
+    "tileSprite": {
+      "name": "Tile & Sprite",
+      "description": "A scrolling landscape of tiles and a plane sprite you fly with the joystick or the buttons"
+    },
+    "brick1": {
+      "name": "Brick 1: LED Row",
+      "description": "Step 1 of the Brick Game build: a dot runs along the LED row (a counted wait, no timer yet)"
+    },
+    "brick2": {
+      "name": "Brick 2: Falling Piece",
+      "description": "Step 2: T pieces fall down the 10 x 20 field and stack up; only changed rows are written"
+    },
+    "brick3": {
+      "name": "Brick 3: Move a Piece",
+      "description": "Step 3: a block moved with the buttons, falling on the TIMER: LEFT / RIGHT, DOWN, DROP"
+    },
+    "brick4": {
+      "name": "Brick 4: BCD Counters",
+      "description": "Step 4: a stopwatch, the seconds and the button presses on the digits, in BCD"
+    },
+    "brick5": {
+      "name": "Brick 5: Button Notes",
+      "description": "Step 5: each button plays a note on the buzzer; START plays a tune"
+    },
+    "brick6": {
+      "name": "Brick 6: Brick Game",
+      "description": "Step 6: the classic falling-brick game: levels, NEXT, score, hi-score, pause, sounds; START to play"
     }
   }
 }

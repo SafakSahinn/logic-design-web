@@ -172,10 +172,20 @@
     "pick": "Örnekler…",
     "title": "Dosyaları bir örnek programla değiştir",
     "gameMark": "oyun konsolu",
+    "expansionMark": "genişleme yolu",
+    "uartMark": "UART",
+    "vgaTextMark": "VGA metin",
+    "tileSpriteMark": "karo ve sprite",
     "confirm": "Dosyaların \"{{name}}\" ile değiştirilsin mi? Onlardaki değişikliklerin kaybolur (saklamak için önce diske kaydet).",
     "replace": "Değiştir",
     "loaded": "\"{{name}}\" örneği yüklendi: derleyip devreye yükle",
     "loadedGame": "\"{{name}}\" örneği yüklendi: RV32I Oyun Konsolu devresini ister (Hazır Devreler, İşlemci)",
+    "loadedExpansion": "\"{{name}}\" örneği yüklendi: RV32I Genişleme Yolu Örneği devresini ister (Hazır Devreler, İşlemci)",
+    "loadedUart": "\"{{name}}\" örneği yüklendi: RV32I + UART Terminal devresini ister (Hazır Devreler, İşlemci)",
+    "loadedVgaText": "\"{{name}}\" örneği yüklendi: RV32I + VGA Metin devresini ister (Hazır Devreler, İşlemci)",
+    "loadedTileSprite": "\"{{name}}\" örneği yüklendi: RV32I + Karo ve Sprite devresini ister (Hazır Devreler, İşlemci)",
+    "loadedBrick": "\"{{name}}\" örneği yüklendi: \"Tuğla Oyunu {{step}}/6\" devresi gerekir (Hazır Devreler, İşlemci)",
+    "brickMark": "Tuğla Oyunu",
     "hello": {
       "name": "Merhaba",
       "description": "TTY'de yazı, hex basamaklarda bir sayı"
@@ -195,6 +205,58 @@
     "blocks": {
       "name": "Düşen Bloklar",
       "description": "Sesli blok düşürme oyunu: oklar kaydırır, A döndürür, B bırakır; dolan satırlar silinir"
+    },
+    "shapes3d": {
+      "name": "3B Şekiller",
+      "description": "3B grafik çipi bir üçgen, bir kare, bir piramit ve bir küp döndürür"
+    },
+    "cube3d": {
+      "name": "3B Döndür",
+      "description": "Bir 3B şekli oklarla döndür; A çizim biçimini, B şekli değiştirir"
+    },
+    "bricks": {
+      "name": "Tuğlalar (C++)",
+      "description": "C++ ile tuğla kırma oyunu (sınıflar, sanal fonksiyonlar, şablon, lambda): SOL / SAĞ raketi oynatır, A topu atar"
+    },
+    "expansion": {
+      "name": "Genişleme Yolu",
+      "description": "Genişleme konnektöründeki kendi türünden bir çevre birimini sürer: LED'lerinde kayan ışık, sayacını geri okur"
+    },
+    "serial": {
+      "name": "Seri Terminal",
+      "description": "Genişleme yolundaki UART üzerinden merhaba, yankı ve küçük bir komut satırı (help, echo, add, hex, out, sw, cycles, quit), printf ile"
+    },
+    "vgaText": {
+      "name": "VGA Metin",
+      "description": "VGA monitörde 20 x 15 metin ekranı: başlık, sayaç, anahtarlar ve düğmelerle kullanılan bir menü"
+    },
+    "tileSprite": {
+      "name": "Karo ve Sprite",
+      "description": "Kayan karolardan bir manzara ve joystick ya da düğmelerle uçurduğun bir uçak sprite'ı"
+    },
+    "brick1": {
+      "name": "Tuğla 1: LED Satırı",
+      "description": "Tuğla Oyunu yapımının 1. adımı: LED satırında bir nokta gider gelir (sayarak bekler, henüz zamanlayıcı yok)"
+    },
+    "brick2": {
+      "name": "Tuğla 2: Düşen Parça",
+      "description": "2. adım: T parçaları 10 x 20 alanda düşüp üst üste yığılır; yalnız değişen satırlar yazılır"
+    },
+    "brick3": {
+      "name": "Tuğla 3: Parçayı Oynat",
+      "description": "3. adım: düğmelerle oynatılan, TIMER ile düşen bir blok: LEFT / RIGHT, DOWN, DROP"
+    },
+    "brick4": {
+      "name": "Tuğla 4: BCD Sayaçlar",
+      "description": "4. adım: hanelerde BCD olarak bir kronometre, saniyeler ve düğme basışları"
+    },
+    "brick5": {
+      "name": "Tuğla 5: Düğme Notaları",
+      "description": "5. adım: her düğme buzzer'da bir nota çalar; START bir ezgi çalar"
+    },
+    "brick6": {
+      "name": "Tuğla 6: Tuğla Oyunu",
+      "description": "6. adım: klasik düşen tuğla oyunu: seviyeler, NEXT, skor, en yüksek skor, duraklatma, sesler; oynamak için START"
     }
   }
 }

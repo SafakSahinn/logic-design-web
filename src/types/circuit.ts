@@ -301,6 +301,8 @@ export interface CircuitComponentInstance {
     ioActiveLow?: boolean;
     /** Displays: colour of a lit segment / dot ('color'), CSS hex; unset = the part's default */
     ioOnColor?: string;
+    /** Dot matrix / hex digit: 'lcd' draws dark dots / segments on a light panel (a monochrome handheld LCD); unset = 'led' */
+    ioPanel?: 'led' | 'lcd';
     /** TTL chip: VCC and GND are pins that must be wired ('VccGndPorts'); unset = false */
     ttlVccGnd?: boolean;
     /** TTL chip: draw the gates / pin functions inside the package ('ShowInternalStructure'); unset = false */
@@ -632,6 +634,11 @@ export interface CircuitPreset {
    * ones the library does not have yet, as opening a project file does
    */
   subcircuits?: CustomSubcircuit[];
+  /**
+   * The simulation timing the preset opens in. Video circuits (VGA) need fast mode on the compiled kernel to show
+   * a picture at all; without it the preset keeps the user's current timing.
+   */
+  timing?: 'unit' | 'timed' | 'fast';
 }
 
 // Truth-table output cell: '-' = don't care (output X or Z),

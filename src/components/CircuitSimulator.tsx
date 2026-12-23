@@ -30,7 +30,8 @@ import {
   type SimulationSettings,
 } from '../utils/simulationSettings';
 import { MAX_PART_DELAY, parseDelayInput, partDelayDefaults, withPartDelay } from '../utils/partDelay';
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
+import { flushSync } from 'react-dom';
 import type {
   ComponentType,
   CircuitComponentInstance,
@@ -135,6 +136,7 @@ import {
   Hand,
   MousePointer,
   Bug,
+  SquareTerminal,
 } from 'lucide-react';
 import { analyzeCircuit, type CircuitAnalysisReport } from '../utils/circuitAnalyzer';
 import { IC_DATASHEETS, localizedDatasheet } from '../utils/icDatasheets';
@@ -206,7 +208,6 @@ import {
 import { ChronogramPanel } from './ChronogramPanel';
 import { useChronoLogFile } from './useChronoLogFile';
 import { useTranslation } from 'react-i18next';
-import { LanguageSwitcher } from '../i18n/LanguageSwitcher';
 import { tc } from './canvasText';
 import { te } from '../utils/engineText';
 import i18n, { SUPPORTED_LANGUAGES } from '../i18n';
@@ -255,6 +256,8 @@ const TIMING_KEYS: Record<SimulationSettings['timing'], { menu: string; menuTip:
   fast: { menu: 'menu.timingFast', menuTip: 'menu.timingFastTip', status: 'status.timingFast' },
 };
 import { buildExportSvg } from '../utils/canvasExport';
+import { WireCanvas, WireLookPaths, type WireToDraw } from './wireCanvas';
+import { junctionLook, wireLook } from './wireLook';
 import { FpgaDialog } from '../fpga/ui/FpgaDialog';
 import { HdlFpgaTab } from '../fpga/ui/HdlFpgaTab';
 import type { BoardMapping } from '../fpga';
@@ -266,6 +269,7 @@ import { haltMessage, rv32iHaltOf } from '../rv32iProgram/halt';
 import { OWN_ISA_NAMESPACE, isOwnReset, ownLoad, parseOwnIsaProject, type OwnAsmResult, type OwnIsaProject, type OwnLoadOutcome } from '../ownIsa';
 import { OwnIsaDialog } from '../ownIsa/ui/OwnIsaDialog';
 import { MEDIA_CONVERT_NAMESPACE } from '../mediaConvert';
+import { TerminalWindows, openTerminalFor, openTerminalWindow as openSerialTerminalWindow, TERMINAL_NAMESPACE } from '../terminal';
 import { MediaConvertDialog } from '../mediaConvert/ui/MediaConvertDialog';
 import { PREFERENCES_NAMESPACE } from '../preferences';
 import { PreferencesDialog } from '../preferences/ui/PreferencesDialog';
@@ -274,7 +278,9 @@ import { findRv32iTemplate, isRv32iReset, rv32iImageFromElf, withLoadedPagesRest
 import { RV32I_DEBUG_NAMESPACE, findPcProbe, hasRoleEntries, parseBreakpoints, probeWord, serializeBreakpoints, stepInstruction, watchPc, withDebugRole, type BreakWatch, type DebugRole } from '../rv32iDebug';
 import { DebuggerWindow as Rv32iDebuggerWindow } from '../rv32iDebug/ui/DebuggerWindow';
 import { DebugRoleBadge, DebugRoleItems, DebugRoleMenu } from '../rv32iDebug/ui/RoleMenu';
-import { ToolboxIcon } from './icons/toolboxIcons';
+import { DesktopLeftToolbox, type DesktopToolboxActions } from './DesktopLeftToolbox';
+import { DesktopRibbon, type DesktopRibbonActions } from './DesktopRibbon';
+import { ClockBudget } from './clockBudget';
 import {
   runCircuitTestbench,
   generateExhaustiveTestVector,
@@ -371,18 +377,8 @@ const compactNameOf = (type: string): { label: string; badge?: string } | undefi
 // The canvas run loop (7g-5e): the time a frame may spend on clock ticks, the longest gap between two frames that is
 // caught up (a hidden window's pause is not), the tolerance two ticks of different rates count as one step within, and
 // the least time a step is taken to cost
+// (while the run falls behind its ticks, the time a batch may run comes from the display frames: clockBudget.ts)
 const CLOCK_FRAME_BUDGET_MS = 10;
-// While the run falls behind, a batch runs as long as the screen still shows about 30 batches a second: a batch's
-// frame (from its animation frame to the next batch's) longer than CLOCK_FRAME_LATE_MS took a third 60 Hz frame. Two
-// late batches in a row (one alone is a hiccup: a garbage collection, another window) shrink the time a batch may run
-// by CLOCK_BUDGET_CUT, and that time becomes the ceiling; below 90% of the ceiling it grows by CLOCK_BUDGET_STEP_MS a
-// batch, above it by CLOCK_BUDGET_PROBE_MS, between CLOCK_MIN_BUDGET_MS and CLOCK_BEHIND_BUDGET_MS
-const CLOCK_BEHIND_BUDGET_MS = 33;
-const CLOCK_FRAME_LATE_MS = 42;
-const CLOCK_MIN_BUDGET_MS = 4;
-const CLOCK_BUDGET_STEP_MS = 0.5;
-const CLOCK_BUDGET_PROBE_MS = 0.2;
-const CLOCK_BUDGET_CUT = 0.9;
 const CLOCK_MAX_FRAME_MS = 100;
 // While the clock runs, the active sheet takes a copy of the canvas at most this often (the sheet sync effect)
 const SHEET_SYNC_RUNNING_MS = 1000;
@@ -401,6 +397,16 @@ const CLOCK_LAG_HIDE = 0.9;
 const CLOCK_LAG_MIN_TICKS = 20;
 /** A rate running below its target: the target and the measured rate (two significant digits), slowest first */
 type ClockLag = { hz: number; actual: number }[];
+/** The chronogram's probe of the circuit: its signals (top level and the subcircuit tree), the selected ones, the
+ * values to record, and the clocks that can be the time source with the chosen one */
+type ChronoProbe = {
+  topLevel: ChronoSignal[];
+  tree: ChronoTreeNode;
+  signals: ChronoSignal[];
+  values: Record<string, WaveformValue>;
+  clocks: { key: string; name: string }[];
+  clockKey: string | null;
+};
 /**
  * A frame's clock steps: the time of each in the frame and the rates it ticks; done: how many steps the run took;
  * made: the parts list the run made; abandoned: given up before its run (which then changes nothing)
@@ -418,10 +424,15 @@ type ClockBatch = {
   born?: number;
   /** The time its run took (ms), set by the first run */
   spent?: number;
+  /** When React committed the parts it made (performance.now()) */
+  shownAt?: number;
   /** The RV32I debugger (C-5b): the PC before the batch and after its run, and the breakpoint the run stopped at */
   pcFrom?: number | null;
   pcTo?: number | null;
   hit?: number;
+  /** The wires the run made, for the wires updater queued right after the parts' one (each call of the parts' updater
+   * sets it anew; unset: the wires stay as they are) */
+  wires?: CircuitWire[];
 };
 /**
  * Move each rate's phase on by the simulated time of the steps that ran: the whole frame when all of its steps ran,
@@ -484,6 +495,29 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   const [presetModalSearch, setPresetModalSearch] = useState<string>('');
   const [presetFilterCat, setPresetFilterCat] = useState<string>('all');
   const [showLeftToolbox, setShowLeftToolbox] = useState<boolean>(true);
+  // The library folded to its strip of group icons (remembered per browser); hidden (above) takes it away entirely
+  const [toolboxCollapsed, setToolboxCollapsedState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('lds.toolboxCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setToolboxCollapsed = (collapsed: boolean) => {
+    setToolboxCollapsedState(collapsed);
+    try {
+      localStorage.setItem('lds.toolboxCollapsed', collapsed ? '1' : '0');
+    } catch {
+      // storage unavailable: the state still applies for this session
+    }
+  };
+  /** Ctrl+B: a hidden library comes back unfolded, a shown one folds or unfolds */
+  const toggleToolboxCollapsed = () => {
+    if (!showLeftToolbox) {
+      setShowLeftToolbox(true);
+      setToolboxCollapsed(false);
+    } else setToolboxCollapsed(!toolboxCollapsed);
+  };
   const [desktopToolboxSearch, setDesktopToolboxSearch] = useState<string>('');
   const [toolboxCategoryOpen, setToolboxCategoryOpen] = useState<Record<string, boolean>>({
     presets: false,
@@ -801,6 +835,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   const { t: tRv32iProgram } = useTranslation(RV32I_PROGRAM_NAMESPACE);
   const { t: tOwnIsa } = useTranslation(OWN_ISA_NAMESPACE);
   const { t: tMediaConvert } = useTranslation(MEDIA_CONVERT_NAMESPACE);
+  const { t: tTerminal } = useTranslation(TERMINAL_NAMESPACE);
   const { t: tPreferences } = useTranslation(PREFERENCES_NAMESPACE);
   // How the program on the canvas's RV32I template ended (C-4c): shown in the status bar (desktop), the timing toolbar
   // (web) and the program window until RESET
@@ -831,7 +866,10 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   };
   const simOptionsRef = useRef(simulationOptionsOf(simSettings));
   simOptionsRef.current = optionsOfSettings(simSettings);
+  // The settings last applied, read by code that runs before a re-render (a preset opened at mount, after the restore)
+  const simSettingsRef = useRef<SimulationSettings>(DEFAULT_SIMULATION_SETTINGS);
   const applySimSettings = (next: SimulationSettings) => {
+    simSettingsRef.current = next;
     simOptionsRef.current = optionsOfSettings(next);
     setSimSettings(next);
   };
@@ -957,6 +995,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
 
   // Wire hover state for floating live signal tooltip
   const [hoveredWireId, setHoveredWireId] = useState<string | null>(null);
+  // Wires are drawn on the wire layer (a canvas, wireCanvas.tsx); the picture export turns them into SVG for a moment
+  const [wiresAsSvg, setWiresAsSvg] = useState(false);
 
   // Dragging state for moving components on canvas
   const [draggingCompId, setDraggingCompId] = useState<string | null>(null);
@@ -1211,15 +1251,15 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       return tk ? [`${c.id}=${tk.rateHz?.(c, clockHz) ?? clockHz}`] : [];
     })
     .join(',');
-  // The chiptune buzzer plays one note per clock step: it goes silent while any clock runs above SOUND_MAX_HZ (its
-  // notes would be clicks, and redoing the audio nodes on every run is heavy); it sounds again once the rates drop.
+  // The chiptune buzzer plays one note per clock step; while any clock runs above SOUND_MAX_HZ it follows its input as a
+  // level instead (a held note sounds steadily, so a processor's sound register is heard; see the buzzer effect).
   // A tone generator (toneGenerator) then goes silent only when such a clock reaches it through the wires and parts before
   // it (toneRateMuted), so a steady tone or a melody of a slow clock keeps sounding beside a fast clock.
   const soundRateMuted =
     isRunning && clockRatesKey !== '' && clockRatesKey.split(',').some((entry) => Number(entry.slice(entry.lastIndexOf('=') + 1)) > SOUND_MAX_HZ);
   const [toneRateMuted, setToneRateMuted] = useState(false);
   // The notes about it light up only when a sound part is silent for it
-  const soundRateMutedShown = (soundRateMuted && components.some((c) => c.type === 'buzzer')) || (isRunning && toneRateMuted);
+  const soundRateMutedShown = isRunning && toneRateMuted;
   // Simulated time since each rate's last tick; kept across effect re-runs (a rate change restarts the loop)
   const clockPhaseRef = useRef<Record<string, number>>({});
   // The wires the canvas shows. Several frames' runs may queue up before React renders, so a run also notes the wires
@@ -1243,6 +1283,11 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   const clockPendingSinceRef = useRef(0);
   const shownComponentsRef = useRef(components);
   shownComponentsRef.current = components;
+  // When React committed the batch's parts (the frame budget counts the time up to it as the batch's)
+  useLayoutEffect(() => {
+    const batch = clockBatchRef.current;
+    if (batch && batch.made === components && batch.shownAt === undefined) batch.shownAt = performance.now();
+  }, [components]);
   useEffect(() => {
     // Only once the batch has run and the sheet holds what it made (or an edit has already replaced that)
     const batch = clockBatchRef.current;
@@ -1331,12 +1376,11 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       windowTicks.clear();
     };
     // The time a batch may run while the run is behind, and whether the last batch fell behind its ticks
-    let behindBudget = CLOCK_FRAME_BUDGET_MS;
-    let budgetCeiling = Infinity;
-    let lateBefore = false;
+    const behindBudget = new ClockBudget();
     let behind = false;
     let frame = requestAnimationFrame(function run(now) {
       frame = requestAnimationFrame(run);
+      behindBudget.frameAt(now);
       const phases = clockPhaseRef.current;
       judgeWindow(now);
       // The time of a frame that waited is caught up in the next one. A batch React has not run for long is given up:
@@ -1351,18 +1395,10 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         // A batch not run by now never changes the parts: its ticks come again
         const settled = clockBatchRef.current;
         if (settled.done === undefined) settled.abandoned = true;
-        // Whether the run is behind its ticks, and the batch's frame against the target
+        // Whether the run is behind its ticks; behind, the budget learns the batch's overhead and display frames
         if (!settled.abandoned && settled.spent !== undefined && settled.born !== undefined) {
           behind = (settled.done ?? 0) < settled.ats.length || !settled.complete;
-          const late = now - settled.born > CLOCK_FRAME_LATE_MS;
-          if (behind && late && lateBefore) {
-            budgetCeiling = behindBudget;
-            behindBudget = Math.max(CLOCK_MIN_BUDGET_MS, behindBudget * CLOCK_BUDGET_CUT);
-          } else if (behind && !late) {
-            const step = behindBudget < 0.9 * budgetCeiling ? CLOCK_BUDGET_STEP_MS : CLOCK_BUDGET_PROBE_MS;
-            behindBudget = Math.min(CLOCK_BEHIND_BUDGET_MS, behindBudget + step);
-          }
-          lateBefore = late;
+          if (behind) behindBudget.settle({ born: settled.born, now, spent: settled.spent, shownAt: settled.shownAt });
         }
         countTicks(settled, settleClockBatch(phases, settled));
         clockBatchRef.current = null;
@@ -1383,8 +1419,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       // maxSteps bounds the steps that only tick. While the chronogram records, a frame takes one change of level, as
       // the chronogram records what each render shows
       const next = rates.map((hz) => ({ hz, half: 500 / hz, at: 500 / hz - (phases[hz] ?? 0) }));
-      // Behind its ticks, a batch runs for the time the frame target leaves it (behindBudget)
-      const budget = behind ? behindBudget : CLOCK_FRAME_BUDGET_MS;
+      // Behind its ticks, a batch runs for the time its display frames leave it (behindBudget)
+      const budget = behind ? behindBudget.next() : CLOCK_FRAME_BUDGET_MS;
       const maxSims = chronoRecordingRef.current ? 1 : Math.max(1, Math.floor(budget / simCostRef.current));
       const maxSteps = Math.max(maxSims, Math.min(CLOCK_MAX_STEPS, Math.floor(budget / tickCostRef.current)));
       const batch: ClockBatch = { rates, dt, ats: [], ticks: [], complete: true, born: now, pcFrom: rv32iLastPcRef.current };
@@ -1423,6 +1459,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       // The updater notes what the run did on the batch. React calls it again only on the same base (a render it threw
       // away): the circuit has no transitions, so no update before it waits in a lane of its own to be rebased
       setComponents((prev) => {
+        batch.wires = undefined;
         if (batch.abandoned) return prev;
         try {
           // The costs are measured on the first of React's calls only
@@ -1506,7 +1543,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
           }
           if (ws !== shown) {
             runWiresOf.current.set(list, { input: shown, output: ws });
-            setWires(ws);
+            batch.wires = ws;
           }
           batch.made = list;
           return list;
@@ -1515,6 +1552,10 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
           throw err;
         }
       });
+      // The run's wires go in the same render as its parts: queued after them, this updater runs after theirs (the
+      // wires hook comes after the parts hook). A setWires inside the parts' updater would be an update during render,
+      // which makes React render the whole simulator twice per batch
+      setWires((current) => batch.wires ?? current);
     });
 
     return () => {
@@ -2316,6 +2357,49 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
     );
     if (typeof window === 'undefined') return;
 
+    // Above SOUND_MAX_HZ the buzzer follows its input as a level (a processor's sound register, held for a while):
+    // a held note sounds steadily and starts again only when the note changes or the input comes back on. The
+    // oscillator stays up while the clock runs, so a fast circuit does not rebuild audio nodes on every run.
+    if (isRunning && !isSoundMuted && soundRateMuted && components.some((c) => c.type === 'buzzer')) {
+      try {
+        const ctx = getAudioContext();
+        if (!ctx) return;
+        if (!buzzerOscRef.current || !buzzerGainRef.current) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'square';
+          gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          buzzerOscRef.current = osc;
+          buzzerGainRef.current = gain;
+          buzzerLastStepRef.current = { note: -1, count: -1, clockVal: false };
+        }
+        const gainNode = buzzerGainRef.current;
+        const now = ctx.currentTime;
+        const noteIdx = activeBuzzer ? (activeBuzzer.state.buzzerNote ?? 9) : -1;
+        const freq = noteIdx >= 0 ? (CHIPTUNE_NOTE_FREQS[noteIdx] ?? 659.25) : 0;
+        const last = buzzerLastStepRef.current;
+        const on = freq > 0;
+        if (on && (!last.clockVal || last.note !== noteIdx)) {
+          buzzerOscRef.current.frequency.setValueAtTime(freq, now);
+          gainNode.gain.cancelScheduledValues(now);
+          gainNode.gain.setValueAtTime(0.001, now);
+          gainNode.gain.linearRampToValueAtTime(0.04, now + 0.006);
+          gainNode.gain.exponentialRampToValueAtTime(0.035, now + 0.025);
+        } else if (!on && last.clockVal) {
+          gainNode.gain.cancelScheduledValues(now);
+          gainNode.gain.setValueAtTime(0.035, now);
+          gainNode.gain.linearRampToValueAtTime(0.0001, now + 0.012);
+        }
+        buzzerLastStepRef.current = { note: noteIdx, count: -1, clockVal: on };
+      } catch {
+        // autoplay policy
+      }
+      return;
+    }
+
     if (isRunning && activeBuzzer && !isSoundMuted && !soundRateMuted) {
       try {
         const ctx = getAudioContext();
@@ -2422,7 +2506,13 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
           if (Number(entry.slice(at + 1)) > SOUND_MAX_HZ) fast.add(entry.slice(0, at));
         }
       }
-      const reached = partsReachedFrom(components, wires, fast);
+      // Only a circuit with a sounding tone generator (inside ICs too) needs them: the walk is a topology check of the
+      // whole circuit, run for every clock batch
+      const sounding = (list: CircuitComponentInstance[]): boolean =>
+        list.some((c) =>
+          c.type === 'toneGenerator' ? toneGeneratorSounding(c) : c.type === 'subcircuit' && !!c.state.subcircuitInternal && sounding(c.state.subcircuitInternal.components)
+        );
+      const reached = sounding(components) ? partsReachedFrom(components, wires, fast) : new Set<string>();
       const walk = (list: CircuitComponentInstance[], path: string, silent: boolean) => {
         for (const c of list) {
           if (c.type === 'toneGenerator') {
@@ -2978,6 +3068,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
     newProject: () => {},
     openProject: () => {},
     saveProject: () => {},
+    toggleToolbox: () => {},
+    hasToolbox: false,
   });
   shortcutActionsRef.current = {
     step: handleSingleStep,
@@ -2994,6 +3086,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
     newProject: () => handleClearCanvas(),
     openProject: () => fileInputRef.current?.click(),
     saveProject: () => handleExportJSON(),
+    toggleToolbox: toggleToolboxCollapsed,
+    hasToolbox: desktopMode,
   };
 
   // ---- Telnet parts (Aşama 5c-2b, 7d-1). Desktop: each part asks the main process for the TCP server on its port
@@ -3559,7 +3653,14 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   // Standalone picture of the whole circuit (not just the visible part of the canvas)
   const buildCircuitPicture = () => {
     if (!svgRef.current) return null;
-    const pic = buildExportSvg(svgRef.current, { panX: panOffset.x, panY: panOffset.y, zoom }, cadTheme === 'dark' ? '#0b1120' : '#ffffff');
+    // The export copies the SVG: the wires are drawn as SVG paths for it, and back on the wire layer after it
+    flushSync(() => setWiresAsSvg(true));
+    let pic: ReturnType<typeof buildExportSvg> = null;
+    try {
+      pic = buildExportSvg(svgRef.current, { panX: panOffset.x, panY: panOffset.y, zoom }, cadTheme === 'dark' ? '#0b1120' : '#ffffff');
+    } finally {
+      flushSync(() => setWiresAsSvg(false));
+    }
     if (!pic) showToast(tc('toast.nothingToExport'));
     return pic;
   };
@@ -4448,6 +4549,11 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         openTerminalWindow(comp.id);
         return;
       }
+      // UART / Terminal: double-click opens the serial terminal window
+      if (comp.type === 'terminal' || comp.type === 'uart') {
+        openSerialTerminalWindow(comp.id);
+        return;
+      }
       // Interactive canvas controls should NOT open the rename modal on rapid double-click
       if (getPart(comp.type)?.clickControl) {
         return;
@@ -4571,7 +4677,11 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
 
   // Chronogram: the loggable signals (one group of rows per part) and their current values, built in one pass so
   // the signal list and the recorded values always agree. Order and time source as the log model's.
-  const chronoProbe = useMemo(() => {
+  // While the panel is closed nothing records, so the probe is kept as it was (a running clock makes new parts every
+  // batch, and building the probe cost about half a millisecond of each); opening the panel builds it anew
+  const chronoProbeKept = useRef<ChronoProbe | null>(null);
+  const chronoProbe = useMemo((): ChronoProbe => {
+    if (!showWaveform && chronoProbeKept.current) return chronoProbeKept.current;
     type Row = Omit<ChronoSignal, 'color'> & { value: WaveformValue; color?: string };
     const groups: { id: string; x: number; y: number; input: boolean; clock: boolean; rows: Row[] }[] = [];
     const inputNames = getInputSignalNames(components);
@@ -4641,7 +4751,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
     });
     const signals = selectedChronoSignals(flattenChronoTree(tree), selectedKeys);
     return { topLevel, tree, signals, values, clocks, clockKey };
-  }, [components, chronoClockChoice, chronoSelection, sheets, activeSheetId]);
+  }, [components, chronoClockChoice, chronoSelection, sheets, activeSheetId, showWaveform]);
+  chronoProbeKept.current = chronoProbe;
   const chronoSignals = chronoProbe.signals;
 
   // Record on every change of the circuit while the panel is open (every propagation that changed a
@@ -4743,11 +4854,13 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         }
       }
 
-      // Ctrl+N / Ctrl+O / Ctrl+S: the File menu's New, Open and Save (a browser keeps Ctrl+N for itself)
+      // Ctrl+N / Ctrl+O / Ctrl+S: the File menu's New, Open and Save (a browser keeps Ctrl+N for itself); Ctrl+B folds
+      // or unfolds the component library
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
-        const fileAction = { n: 'newProject', o: 'openProject', s: 'saveProject' } as const;
+        const fileAction = { n: 'newProject', o: 'openProject', s: 'saveProject', b: 'toggleToolbox' } as const;
         const action = fileAction[e.key.toLowerCase() as keyof typeof fileAction];
-        if (action) {
+        // (the library is the desktop layout's: elsewhere Ctrl+B stays the browser's)
+        if (action && (action !== 'toggleToolbox' || shortcutActionsRef.current.hasToolbox)) {
           e.preventDefault();
           shortcutActionsRef.current[action]();
           return;
@@ -5002,6 +5115,10 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
     // The ICs the preset's chips are made of join the library first (the processor template)
     if (installPresetSubcircuits(preset.subcircuits) > 0) setCustomSubcircuits(getAllSubcircuits());
 
+    // A preset may name the timing it needs (video circuits run in fast mode on the compiled kernel): applied before
+    // the first run, so that run already uses it
+    if (preset.timing && preset.timing !== simSettingsRef.current.timing) applySimSettings({ ...simSettingsRef.current, timing: preset.timing });
+
     const refreshedComps = preset.components.map((c) =>
       updatePinPositions({ ...c, x: snapTo10(c.x), y: snapTo10(c.y) })
     );
@@ -5024,7 +5141,11 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
           ? 'toast.gpuLoaded'
           : preset.id === 'graphics3d_shapes_demo'
             ? 'toast.graphics3dLoaded'
-            : 'toast.musicLoaded';
+            : preset.id === 'tilesprite_seaside_demo'
+              ? 'toast.tileSpriteLoaded'
+              : preset.id.startsWith('vga_')
+              ? 'toast.vgaLoaded'
+              : 'toast.musicLoaded';
       showToast(tc(toastKey, { targetHz }));
     }
   };
@@ -5619,7 +5740,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               onClick={() => setActiveDesktopMenu(activeDesktopMenu === 'file' ? null : 'file')}
               className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
                 activeDesktopMenu === 'file'
-                  ? 'bg-blue-600 text-white font-bold'
+                  ? 'bg-blue-600 text-white'
                   : isDark
                   ? 'hover:bg-slate-800 text-slate-200'
                   : 'hover:bg-slate-200/80 text-slate-700'
@@ -5715,7 +5836,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               onClick={() => setActiveDesktopMenu(activeDesktopMenu === 'edit' ? null : 'edit')}
               className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
                 activeDesktopMenu === 'edit'
-                  ? 'bg-blue-600 text-white font-bold'
+                  ? 'bg-blue-600 text-white'
                   : isDark
                   ? 'hover:bg-slate-800 text-slate-200'
                   : 'hover:bg-slate-200/80 text-slate-700'
@@ -5783,7 +5904,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               onClick={() => setActiveDesktopMenu(activeDesktopMenu === 'sim' ? null : 'sim')}
               className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
                 activeDesktopMenu === 'sim'
-                  ? 'bg-blue-600 text-white font-bold'
+                  ? 'bg-blue-600 text-white'
                   : isDark
                   ? 'hover:bg-slate-800 text-slate-200'
                   : 'hover:bg-slate-200/80 text-slate-700'
@@ -5893,7 +6014,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               onClick={() => setActiveDesktopMenu(activeDesktopMenu === 'tools' ? null : 'tools')}
               className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
                 activeDesktopMenu === 'tools'
-                  ? 'bg-blue-600 text-white font-bold'
+                  ? 'bg-blue-600 text-white'
                   : isDark
                   ? 'hover:bg-slate-800 text-slate-200'
                   : 'hover:bg-slate-200/80 text-slate-700'
@@ -6019,6 +6140,19 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                   <span>{tMediaConvert('menu')}</span>
                 </button>
                 <button
+                  data-terminal-open-menu
+                  onClick={() => {
+                    if (!openTerminalFor(components, selectedCompIds)) showToast(tTerminal('noTarget'));
+                    setActiveDesktopMenu(null);
+                  }}
+                  className={`w-full text-left px-3 py-1.5 flex items-center gap-2.5 cursor-pointer transition-colors ${
+                    isDark ? 'hover:bg-blue-600 hover:text-white' : 'hover:bg-blue-50 hover:text-blue-700'
+                  }`}
+                >
+                  <SquareTerminal className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>{tTerminal('menu')}</span>
+                </button>
+                <button
                   data-rv32i-debug-open-menu
                   onClick={() => {
                     setShowRv32iDebug(true);
@@ -6090,7 +6224,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               onClick={() => setActiveDesktopMenu(activeDesktopMenu === 'view' ? null : 'view')}
               className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
                 activeDesktopMenu === 'view'
-                  ? 'bg-blue-600 text-white font-bold'
+                  ? 'bg-blue-600 text-white'
                   : isDark
                   ? 'hover:bg-slate-800 text-slate-200'
                   : 'hover:bg-slate-200/80 text-slate-700'
@@ -6162,7 +6296,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               onClick={() => setActiveDesktopMenu(activeDesktopMenu === 'settings' ? null : 'settings')}
               className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
                 activeDesktopMenu === 'settings'
-                  ? 'bg-blue-600 text-white font-bold'
+                  ? 'bg-blue-600 text-white'
                   : isDark
                   ? 'hover:bg-slate-800 text-slate-200'
                   : 'hover:bg-slate-200/80 text-slate-700'
@@ -6197,7 +6331,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               onClick={() => setActiveDesktopMenu(activeDesktopMenu === 'help' ? null : 'help')}
               className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
                 activeDesktopMenu === 'help'
-                  ? 'bg-blue-600 text-white font-bold'
+                  ? 'bg-blue-600 text-white'
                   : isDark
                   ? 'hover:bg-slate-800 text-slate-200'
                   : 'hover:bg-slate-200/80 text-slate-700'
@@ -6238,668 +6372,83 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   };
 
   // Render Desktop Ribbon Quick Toolbar (2-Tier Non-Scrolling Layout)
-  const renderDesktopRibbon = () => {
-    const isDark = cadTheme === 'dark';
-
-    return (
-      <div className={`flex flex-col select-none transition-colors shrink-0 ${
-        isDark ? 'bg-[#0D1322] text-slate-300' : 'bg-white text-slate-700'
-      }`}>
-        {/* Tier 1: Core Operations, Simulation & View (Eski Temel Format) */}
-        <div className={`h-9 border-b flex items-center justify-between px-3 text-xs ${
-          isDark ? 'border-slate-800' : 'border-slate-200 shadow-2xs'
-        }`}>
-          {/* Left: File actions, Undo/Redo & Simulation */}
-          <div className="flex items-center gap-1.5">
-            {/* File Quick Actions */}
-            <div className="flex items-center gap-0.5">
-              <button
-                onClick={() => handleClearCanvas()}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                  isDark ? 'hover:bg-slate-800 text-slate-300 hover:text-white' : 'hover:bg-slate-100 text-slate-700 hover:text-slate-900'
-                }`}
-                title={tc('toolbar.newCircuit')}
-              >
-                <FilePlus className="w-3.5 h-3.5 text-blue-500" />
-              </button>
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                  isDark ? 'hover:bg-slate-800 text-slate-300 hover:text-white' : 'hover:bg-slate-100 text-slate-700 hover:text-slate-900'
-                }`}
-                title={tc('toolbar.openCircuit')}
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
-              </button>
-              <button
-                onClick={() => handleExportJSON()}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                  isDark ? 'hover:bg-slate-800 text-slate-300 hover:text-white' : 'hover:bg-slate-100 text-slate-700 hover:text-slate-900'
-                }`}
-                title={tc('toolbar.saveJson')}
-              >
-                <Save className="w-3.5 h-3.5 text-emerald-500" />
-              </button>
-            </div>
-
-            <div className={`w-[1px] h-4 mx-1 ${isDark ? 'bg-slate-800' : 'bg-slate-200'}`} />
-
-            {/* Undo / Redo / Delete */}
-            <div className="flex items-center gap-0.5">
-              <button
-                onClick={() => handleUndo()}
-                disabled={historyStack.length === 0}
-                className={`p-1.5 rounded-lg transition-colors disabled:opacity-30 cursor-pointer ${
-                  isDark ? 'hover:bg-slate-800 text-slate-300 hover:text-white' : 'hover:bg-slate-100 text-slate-700 hover:text-slate-900'
-                }`}
-                title={tc('toolbar.undo')}
-              >
-                <Undo2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => handleRedo()}
-                disabled={redoStack.length === 0}
-                className={`p-1.5 rounded-lg transition-colors disabled:opacity-30 cursor-pointer ${
-                  isDark ? 'hover:bg-slate-800 text-slate-300 hover:text-white' : 'hover:bg-slate-100 text-slate-700 hover:text-slate-900'
-                }`}
-                title={tc('toolbar.redo')}
-              >
-                <Redo2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => handleDeleteSelected()}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                  isDark ? 'hover:bg-red-900/50 text-slate-300 hover:text-red-300' : 'hover:bg-red-50 text-slate-700 hover:text-red-600'
-                }`}
-                title={tc('toolbar.deleteSelected')}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className={`w-[1px] h-4 mx-1 ${isDark ? 'bg-slate-800' : 'bg-slate-200'}`} />
-
-            {/* Simulation Engine Controls */}
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setIsRunning(!isRunning)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-all focus:outline-none select-none ${
-                  isRunning
-                    ? 'bg-amber-500 hover:bg-amber-600 text-white active:scale-95'
-                    : 'bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95'
-                }`}
-              >
-                {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                <span>{isRunning ? tc('sim.stop') : tc('sim.run')}</span>
-              </button>
-
-              <button
-                onClick={handleSingleStep}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold border shadow-2xs flex items-center gap-1 cursor-pointer transition-colors select-none ${
-                  isDark
-                    ? 'bg-slate-800 hover:bg-slate-700 text-blue-300 border-slate-700'
-                    : 'bg-slate-50 hover:bg-blue-50 text-blue-700 border-slate-200'
-                }`}
-                title={tc('toolbar.stepTip')}
-              >
-                <StepForward className="w-3.5 h-3.5 text-blue-500" />
-                <span>{tc('toolbar.step')}</span>
-              </button>
-
-              {/* Clock Frequency Segmented Control */}
-              <div className={`flex items-center gap-0.5 p-0.5 rounded-lg border text-xs ${
-                isDark
-                  ? 'bg-slate-800/90 border-slate-700 text-slate-300'
-                  : 'bg-slate-100/80 border-slate-200 text-slate-600'
-              }`}>
-                <span className="px-1 text-[10.5px] font-semibold flex items-center gap-1">
-                  <Activity className="w-3 h-3 text-blue-500" />
-                  <span>{tc('toolbar.clock')}</span>
-                </span>
-                {CLOCK_BUTTON_RATES.map((hz) => (
-                  <button
-                    key={hz}
-                    onClick={() => setClockHz(hz)}
-                    className={`px-1.5 py-0.5 rounded text-[10.5px] font-mono font-bold cursor-pointer transition-colors outline-none select-none ${
-                      clockHz === hz
-                        ? isDark
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : 'bg-white text-blue-700 shadow-xs'
-                        : isDark
-                        ? 'text-slate-400 hover:text-slate-100'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    {formatHz(hz, true)}
-                  </button>
-                ))}
-                <select
-                  data-toolbar-clock-more
-                  value={CLOCK_LIST_RATES.includes(clockHz) ? String(clockHz) : ''}
-                  onChange={(e) => e.target.value && setClockHz(Number(e.target.value))}
-                  title={tc('toolbar.clockMoreTip')}
-                  className={`px-1 py-0.5 rounded text-[10.5px] font-mono font-bold cursor-pointer outline-none border-0 ${
-                    CLOCK_LIST_RATES.includes(clockHz)
-                      ? isDark
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'bg-white text-blue-700 shadow-xs'
-                      : isDark
-                      ? 'bg-transparent text-slate-400 hover:text-slate-100'
-                      : 'bg-transparent text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <option value="" disabled>{tc('toolbar.clockMore')}</option>
-                  {CLOCK_LIST_RATES.map((hz) => (
-                    <option key={hz} value={String(hz)}>{formatHz(hz)}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* Right: Export Cluster & View Controls */}
-          <div className="flex items-center gap-1.5">
-            {/* Quick Export Cluster */}
-            <div className={`flex items-center gap-0.5 p-0.5 rounded-lg border shadow-2xs ${
-              isDark ? 'bg-slate-800/90 border-slate-700' : 'bg-slate-100/90 border-slate-200'
-            }`}>
-              <button
-                onClick={handleExportPNG}
-                className={`px-2 py-0.5 rounded text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
-                  isDark ? 'text-slate-300 hover:text-emerald-400 hover:bg-slate-700' : 'text-slate-700 hover:text-emerald-700 hover:bg-white'
-                }`}
-                title={tc('toolbar.downloadPng')}
-              >
-                <ImageIcon className="w-3 h-3 text-emerald-400" />
-                <span>PNG</span>
-              </button>
-              <button
-                onClick={handleExportSVG}
-                className={`px-2 py-0.5 rounded text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
-                  isDark ? 'text-slate-300 hover:text-indigo-400 hover:bg-slate-700' : 'text-slate-700 hover:text-indigo-700 hover:bg-white'
-                }`}
-                title={tc('toolbar.downloadSvg')}
-              >
-                <Download className="w-3 h-3 text-indigo-400" />
-                <span>SVG</span>
-              </button>
-            </div>
-
-            <div className={`w-[1px] h-4 mx-1 ${isDark ? 'bg-slate-800' : 'bg-slate-200'}`} />
-
-            <button
-              onClick={() => toggleCadTheme()}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                isDark ? 'hover:bg-slate-800 text-amber-400' : 'hover:bg-slate-100 text-indigo-600'
-              }`}
-              title={tc('toolbar.themeTip', { mode: isDark ? tc('toolbar.toLight') : tc('toolbar.toDark') })}
-            >
-              {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-indigo-600" />}
-            </button>
-
-            <LanguageSwitcher theme={isDark ? 'dark' : 'light'} />
-          </div>
-        </div>
-
-        {/* Tier 2: Alt Sıra - Analiz & Mühendislik Suite (Yeni Eklenenler) */}
-        <div className={`h-9 border-b flex items-center justify-between px-3 text-xs ${
-          isDark ? 'bg-[#090E1A] border-slate-800' : 'bg-slate-50 border-slate-200'
-        }`}>
-          {/* Left: Analiz Suite Butonları */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 mr-1">
-              {tc('toolbar.analysisSuite')}
-            </span>
-
-            {/* Doğruluk Tablosu */}
-            <button
-              onClick={() => setShowTruthTable(true)}
-              className={`px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1 cursor-pointer transition-colors shadow-2xs ${
-                isDark
-                  ? 'bg-indigo-950/60 hover:bg-indigo-900/80 text-indigo-300 border-indigo-800/60'
-                  : 'bg-indigo-50/80 hover:bg-indigo-100 text-indigo-700 border-indigo-200/80'
-              }`}
-              title={tc('toolbar.truthTableTip')}
-            >
-              <Table className="w-3.5 h-3.5 text-indigo-400" />
-              <span>{tc('toolbar.truthTable')}</span>
-            </button>
-
-            {/* Boole Sentez */}
-            <button
-              onClick={() => setShowSynthesizer(true)}
-              className={`px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1 cursor-pointer transition-colors shadow-2xs ${
-                isDark
-                  ? 'bg-amber-950/60 hover:bg-amber-900/80 text-amber-300 border-amber-800/60'
-                  : 'bg-amber-50/80 hover:bg-amber-100 text-amber-800 border-amber-200/80'
-              }`}
-              title={tc('toolbar.synthTip')}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>{tc('toolbar.synth')}</span>
-            </button>
-
-            {/* Osiloskop */}
-            <button
-              onClick={() => setShowWaveform((prev) => !prev)}
-              className={`px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1 cursor-pointer transition-colors shadow-2xs ${
-                showWaveform
-                  ? 'bg-slate-900 text-cyan-300 border-slate-700'
-                  : isDark
-                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                  : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
-              }`}
-              title={tc('toolbar.scopeTip')}
-            >
-              <Activity className="w-3.5 h-3.5 text-cyan-400" />
-              <span>{tc('toolbar.scope')}</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
-            </button>
-
-            {/* FSM Tasarla */}
-            <button
-              onClick={() => setShowFsmModal(true)}
-              className={`px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1 cursor-pointer transition-colors shadow-2xs ${
-                isDark
-                  ? 'bg-pink-950/60 hover:bg-pink-900/80 text-pink-300 border-pink-800/60'
-                  : 'bg-pink-50/80 hover:bg-pink-100 text-pink-700 border-pink-200/80'
-              }`}
-              title={tc('toolbar.fsmTip')}
-            >
-              <Workflow className="w-3.5 h-3.5 text-pink-400" />
-              <span>{tc('toolbar.fsm')}</span>
-            </button>
-
-            {/* Testbench */}
-            <button
-              onClick={() => {
-                if (!testbenchText) handleAutoGenerateTestbench();
-                setShowTestbenchModal(true);
-              }}
-              className={`px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1 cursor-pointer transition-colors shadow-2xs ${
-                isDark
-                  ? 'bg-violet-950/60 hover:bg-violet-900/80 text-violet-300 border-violet-800/60'
-                  : 'bg-violet-50/80 hover:bg-violet-100 text-violet-700 border-violet-200/80'
-              }`}
-              title={tc('toolbar.testbenchTip')}
-            >
-              <FlaskConical className="w-3.5 h-3.5 text-violet-400" />
-              <span>Testbench</span>
-            </button>
-
-            {/* Hex Bellek */}
-            <button
-              onClick={() => handleOpenHexEditor()}
-              className={`px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1 cursor-pointer transition-colors shadow-2xs ${
-                isDark
-                  ? 'bg-sky-950/60 hover:bg-sky-900/80 text-sky-300 border-sky-800/60'
-                  : 'bg-sky-50/80 hover:bg-sky-100 text-sky-800 border-sky-200/80'
-              }`}
-              title={tc('toolbar.hexTip')}
-            >
-              <Binary className="w-3.5 h-3.5 text-sky-400" />
-              <span>{tc('toolbar.hex')}</span>
-            </button>
-
-            {/* HDL & FPGA */}
-            <button
-              onClick={() => {
-                setHdlActiveTab('verilog');
-                setShowHdlModal(true);
-              }}
-              className={`px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1 cursor-pointer transition-colors shadow-2xs ${
-                isDark
-                  ? 'bg-emerald-950/60 hover:bg-emerald-900/80 text-emerald-300 border-emerald-800/60'
-                  : 'bg-emerald-50/80 hover:bg-emerald-100 text-emerald-800 border-emerald-200/80'
-              }`}
-              title={tc('toolbar.hdlTip')}
-            >
-              <FileCode className="w-3.5 h-3.5 text-emerald-400" />
-              <span>HDL & FPGA</span>
-            </button>
-
-            {/* İstatistik & CMOS */}
-            <button
-              onClick={handleOpenStatsModal}
-              className={`px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1 cursor-pointer transition-colors shadow-2xs ${
-                isDark
-                  ? 'bg-blue-950/60 hover:bg-blue-900/80 text-blue-300 border-blue-800/60'
-                  : 'bg-blue-50/80 hover:bg-blue-100 text-blue-700 border-blue-200/80'
-              }`}
-              title={tc('toolbar.statsTip')}
-            >
-              <BarChart3 className="w-3.5 h-3.5 text-blue-400" />
-              <span>{tc('toolbar.stats')}</span>
-            </button>
-          </div>
-
-          {/* Right: Entegre Paketleme, Datasheets, K-Map & Sayı Dönüşümü */}
-          <div className="flex items-center gap-1.5">
-            {/* IC Paketle */}
-            <button
-              onClick={() => setShowSubcircuitModal(true)}
-              className={`px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1 cursor-pointer transition-colors shadow-2xs ${
-                isDark
-                  ? 'bg-blue-950/70 hover:bg-blue-900/90 text-blue-300 border-blue-800/60'
-                  : 'bg-gradient-to-r from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 text-blue-800 border-blue-200'
-              }`}
-              title={tc('toolbar.packTip')}
-            >
-              <Package className="w-3.5 h-3.5 text-blue-400" />
-              <span>{tc('toolbar.pack')}</span>
-            </button>
-
-            {/* Datasheets */}
-            <button
-              onClick={() => setShowDatasheetModal(true)}
-              className={`px-2.5 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1 cursor-pointer transition-colors shadow-2xs ${
-                isDark
-                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                  : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
-              }`}
-              title={tc('toolbar.datasheetsTip')}
-            >
-              <FileText className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Datasheets</span>
-            </button>
-
-            <div className={`w-[1px] h-4 mx-0.5 ${isDark ? 'bg-slate-800' : 'bg-slate-200'}`} />
-
-            {/* K-Map */}
-            <button
-              onClick={() => setShowKMapModal(true)}
-              className={`px-2 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer border ${
-                isDark
-                  ? 'bg-blue-950/70 hover:bg-blue-900 border-blue-800 text-blue-300'
-                  : 'bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700'
-              }`}
-              title={tc('menu.kmap')}
-            >
-              <Calculator className="w-3.5 h-3.5 text-blue-500" />
-              <span>K-Map</span>
-            </button>
-
-            {/* Sayı Dönüşümü */}
-            <button
-              onClick={() => setShowNumberConverterModal(true)}
-              className={`px-2 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer border ${
-                isDark
-                  ? 'bg-emerald-950/70 hover:bg-emerald-900 border-emerald-800 text-emerald-300'
-                  : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700'
-              }`}
-              title={tc('toolbar.baseTip')}
-            >
-              <Binary className="w-3.5 h-3.5 text-emerald-500" />
-              <span>{tc('toolbar.base')}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    );
+  // The ribbon: a memoized component (DesktopRibbon.tsx); its buttons call these through a ref
+  const ribbonActions = useRef<DesktopRibbonActions>(null!);
+  ribbonActions.current = {
+    clearCanvas: () => handleClearCanvas(),
+    openFile: () => fileInputRef.current?.click(),
+    exportJson: () => handleExportJSON(),
+    undo: () => handleUndo(),
+    redo: () => handleRedo(),
+    deleteSelected: () => handleDeleteSelected(),
+    toggleRunning: () => setIsRunning(!isRunning),
+    singleStep: () => handleSingleStep(),
+    setClockHz: (hz) => setClockHz(hz),
+    exportPng: () => handleExportPNG(),
+    exportSvg: () => handleExportSVG(),
+    toggleTheme: () => toggleCadTheme(),
+    openTruthTable: () => setShowTruthTable(true),
+    openSynthesizer: () => setShowSynthesizer(true),
+    toggleWaveform: () => setShowWaveform((prev) => !prev),
+    openFsm: () => setShowFsmModal(true),
+    openTestbench: () => {
+      if (!testbenchText) handleAutoGenerateTestbench();
+      setShowTestbenchModal(true);
+    },
+    openHexEditor: () => handleOpenHexEditor(),
+    openHdl: () => {
+      setHdlActiveTab('verilog');
+      setShowHdlModal(true);
+    },
+    openStats: () => handleOpenStatsModal(),
+    openPack: () => setShowSubcircuitModal(true),
+    openDatasheets: () => setShowDatasheetModal(true),
+    openKMap: () => setShowKMapModal(true),
+    openNumberConverter: () => setShowNumberConverterModal(true),
   };
+  const renderDesktopRibbon = () => (
+    <DesktopRibbon
+      isDark={cadTheme === 'dark'}
+      lang={i18n.language}
+      isRunning={isRunning}
+      clockHz={clockHz}
+      canUndo={historyStack.length > 0}
+      canRedo={redoStack.length > 0}
+      showWaveform={showWaveform}
+      actions={ribbonActions}
+    />
+  );
 
   // Render Desktop Left Component Toolbox (explorer panel)
-  const renderDesktopLeftToolbox = () => {
-    const isDark = cadTheme === 'dark';
-    const q = desktopToolboxSearch.trim().toLowerCase();
-
-    return (
-      <div className={`w-64 h-full border-r flex flex-col shrink-0 select-none overflow-hidden text-xs transition-colors ${
-        isDark ? 'bg-[#0B0F19] border-slate-800 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
-      }`}>
-        {/* Header & Search */}
-        <div className={`p-2.5 border-b space-y-2 ${isDark ? 'border-slate-800 bg-[#0B0F19]' : 'border-slate-200 bg-white'}`}>
-          <div className="flex items-center justify-between font-bold uppercase tracking-wider text-[11px]">
-            <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>{tc('side.library')}</span>
-            <span className={`font-mono px-1.5 py-0.2 rounded text-[9px] ${isDark ? 'bg-blue-950 text-blue-400' : 'bg-blue-100 text-blue-700'}`}>
-              CAD
-            </span>
-          </div>
-          <div className="relative">
-            <Search className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
-            <input
-              type="text"
-              placeholder={tc('side.searchPlaceholder')}
-              value={desktopToolboxSearch}
-              onChange={(e) => setDesktopToolboxSearch(e.target.value)}
-              className={`w-full pl-8 pr-2.5 py-1 rounded-lg text-xs outline-none transition-colors border ${
-                isDark
-                  ? 'bg-slate-900 border-slate-800 text-slate-200 placeholder-slate-500 focus:border-blue-500'
-                  : 'bg-slate-50 border-slate-200 text-slate-800 placeholder-slate-400 focus:bg-white focus:border-blue-500'
-              }`}
-            />
-          </div>
-        </div>
-
-        {/* Scrollable Categories List */}
-        <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
-          {/* Circuit Presets (Hazır Devreler) Collapsible Section */}
-          <div
-            className={`rounded-xl overflow-hidden border transition-colors ${
-              isDark
-                ? 'border-amber-900/60 bg-amber-950/20'
-                : 'border-amber-200/90 bg-amber-50/40 shadow-2xs'
-            }`}
-          >
-            <button
-              onClick={() => toggleToolboxCategory('presets')}
-              className={`w-full px-2.5 py-1.5 flex items-center justify-between cursor-pointer transition-colors ${
-                isDark
-                  ? 'hover:bg-amber-900/40 text-amber-300 font-semibold'
-                  : 'hover:bg-amber-100/70 text-amber-900 font-bold'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <span className="text-sm">⚡</span>
-                <span className="text-xs">{tc('side.presets')}</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className={`text-[9.5px] font-mono px-1.5 py-0.2 rounded-full font-bold ${
-                  isDark ? 'bg-amber-900/60 text-amber-300' : 'bg-amber-200 text-amber-900'
-                }`}>
-                  {CIRCUIT_PRESETS.length}
-                </span>
-                {toolboxCategoryOpen['presets'] ? (
-                  <ChevronUp className="w-3.5 h-3.5 text-amber-500" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-amber-500" />
-                )}
-              </div>
-            </button>
-
-            {toolboxCategoryOpen['presets'] && (
-              <div className={`p-1 space-y-1 border-t ${
-                isDark ? 'border-amber-900/40 bg-slate-950/40' : 'border-amber-100 bg-white'
-              }`}>
-                {/* Button to open full modal */}
-                <button
-                  onClick={() => setShowPresetsModal(true)}
-                  className={`w-full py-1 px-2 rounded-lg text-center font-bold text-[11px] transition-colors border flex items-center justify-center gap-1.5 cursor-pointer ${
-                    isDark
-                      ? 'bg-amber-600/20 hover:bg-amber-600/30 border-amber-700/60 text-amber-300'
-                      : 'bg-amber-100 hover:bg-amber-200 border-amber-300 text-amber-900'
-                  }`}
-                >
-                  <Zap className="w-3 h-3 fill-amber-500 text-amber-500" />
-                  <span>{tc('side.allPresets')}</span>
-                </button>
-
-                {/* Quick presets list */}
-                <div className="space-y-0.5 max-h-48 overflow-y-auto pr-0.5">
-                  {CIRCUIT_PRESETS.map((preset) => (
-                    <div
-                      key={preset.id}
-                      onClick={() => handleLoadPreset(preset.id)}
-                      className={`px-2 py-1 rounded-lg border transition-all cursor-pointer flex items-center justify-between text-xs ${
-                        isDark
-                          ? 'border-transparent hover:bg-amber-600/20 hover:text-amber-200 text-slate-300'
-                          : 'border-transparent hover:bg-amber-50 hover:text-amber-900 text-slate-700'
-                      }`}
-                      title={preset.description}
-                    >
-                      <span className="truncate font-medium">{preset.name}</span>
-                      <span className={`text-[9px] font-mono shrink-0 px-1 rounded ${
-                        isDark ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-500'
-                      }`}>
-                        {tc('side.presetParts', { parts: preset.components.length })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Built-in Categories */}
-          {DESKTOP_TOOLBOX_GROUPS.map((group) => {
-            const isOpen = toolboxCategoryOpen[group.id] || !!q;
-            const filteredTypes = group.types.filter((t) => {
-              if (!q) return true;
-              const meta = compactNameOf(t);
-              const label = meta?.label || t;
-              const badge = meta?.badge || '';
-              return (
-                t.toLowerCase().includes(q) ||
-                label.toLowerCase().includes(q) ||
-                badge.toLowerCase().includes(q)
-              );
-            });
-
-            if (q && filteredTypes.length === 0) return null;
-
-            return (
-              <div
-                key={group.id}
-                className={`rounded-xl overflow-hidden border transition-colors ${
-                  isDark
-                    ? 'border-slate-800/80 bg-slate-900/40'
-                    : 'border-slate-200/90 bg-white shadow-2xs'
-                }`}
-              >
-                <button
-                  onClick={() => toggleToolboxCategory(group.id)}
-                  className={`w-full px-2.5 py-1.5 flex items-center justify-between cursor-pointer transition-colors ${
-                    isDark
-                      ? 'hover:bg-slate-800/70 text-slate-300 font-semibold'
-                      : 'hover:bg-slate-100 text-slate-800 font-bold'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <ToolboxIcon id={group.id} className="w-4 h-4 shrink-0" />
-                    <span className="text-xs">{group.title}</span>
-                  </div>
-                  {isOpen ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
-                </button>
-
-                {isOpen && (
-                  <div className={`p-1 space-y-0.5 border-t ${
-                    isDark ? 'border-slate-800/60 bg-slate-950/30' : 'border-slate-100 bg-slate-50/60'
-                  }`}>
-                    {filteredTypes.map((type) => {
-                      const meta = compactNameOf(type) || { label: type };
-                      return (
-                        <div
-                          key={type}
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData('application/logic-component', type);
-                          }}
-                          onClick={() => handleAddComponent(type)}
-                          className={`px-2 py-1 rounded-lg border transition-all cursor-pointer flex items-center justify-between group text-xs ${
-                            isDark
-                              ? 'border-transparent hover:bg-blue-600/20 hover:text-blue-300 hover:border-blue-500/30 text-slate-300'
-                              : 'border-transparent hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 text-slate-700'
-                          }`}
-                          title={tc('side.dragTip')}
-                        >
-                          <div className="flex items-center gap-2 truncate">
-                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 group-hover:scale-125 transition-transform ${
-                              isDark ? 'bg-blue-400' : 'bg-blue-600'
-                            }`} />
-                            <span className="font-medium truncate group-hover:font-semibold">
-                              {meta.label}
-                            </span>
-                          </div>
-                          {meta.badge && (
-                            <span className={`text-[9.5px] font-mono px-1.5 py-0.2 rounded shrink-0 transition-colors ${
-                              isDark
-                                ? 'bg-slate-800 text-slate-400 group-hover:bg-blue-900/80 group-hover:text-blue-200'
-                                : 'bg-slate-100 text-slate-500 group-hover:bg-blue-100 group-hover:text-blue-700'
-                            }`}>
-                              {meta.badge}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          {/* Custom Subcircuits (User ICs) */}
-          {customSubcircuits.length > 0 && (
-            <div className={`rounded-xl overflow-hidden border transition-colors ${
-              isDark ? 'border-purple-900/50 bg-purple-950/20' : 'border-purple-200 bg-purple-50/50 shadow-2xs'
-            }`}>
-              <button
-                onClick={() => toggleToolboxCategory('subcircuits')}
-                className={`w-full px-2.5 py-1.5 flex items-center justify-between cursor-pointer transition-colors ${
-                  isDark ? 'hover:bg-purple-900/30 text-purple-300' : 'hover:bg-purple-100/60 text-purple-900 font-bold'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <ToolboxIcon id="subcircuits" className="w-4 h-4 shrink-0" />
-                  <span>{tc('side.myIcs')}</span>
-                </div>
-                {toolboxCategoryOpen['subcircuits'] ? (
-                  <ChevronUp className="w-3.5 h-3.5 text-purple-400" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-purple-400" />
-                )}
-              </button>
-
-              {toolboxCategoryOpen['subcircuits'] && (
-                <div className={`p-1 space-y-0.5 border-t ${
-                  isDark ? 'border-purple-900/40 bg-slate-950/40' : 'border-purple-100 bg-white'
-                }`}>
-                  {customSubcircuits.map((sub) => (
-                    <div
-                      key={sub.id}
-                      onClick={() => handleAddSubcircuit(sub)}
-                      className={`px-2 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center justify-between text-xs ${
-                        isDark ? 'hover:bg-purple-600/30 text-slate-300 hover:text-purple-200' : 'hover:bg-purple-100 text-purple-900'
-                      }`}
-                      title={sub.description}
-                    >
-                      <span className="font-medium truncate">{sub.name}</span>
-                      <span className="flex items-center gap-1 shrink-0">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setAppearanceEditDefId(sub.id);
-                          }}
-                          className={`p-0.5 rounded cursor-pointer ${isDark ? 'text-purple-300 hover:bg-purple-800/60' : 'text-purple-700 hover:bg-purple-200'}`}
-                          title={tc('side.editAppearance')}
-                          data-appear-edit={sub.id}
-                        >
-                          <Shapes className="w-3 h-3" />
-                        </button>
-                        <span className="text-[10px] font-mono px-1.5 py-0.2 bg-purple-600 text-white rounded font-bold">
-                          {sub.chipCode || 'IC'}
-                        </span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    );
+  // The component library: a memoized component (DesktopLeftToolbox.tsx); its rows call these through a ref
+  const toolboxActions = useRef<DesktopToolboxActions>(null!);
+  toolboxActions.current = {
+    setSearch: setDesktopToolboxSearch,
+    toggleCategory: toggleToolboxCategory,
+    openPresets: () => setShowPresetsModal(true),
+    loadPreset: handleLoadPreset,
+    addPart: (type) => handleAddComponent(type),
+    addSubcircuit: handleAddSubcircuit,
+    editAppearance: setAppearanceEditDefId,
+    setCollapsed: setToolboxCollapsed,
+    openGroup: (id) => {
+      setToolboxCollapsed(false);
+      setToolboxCategoryOpen((prev) => ({ ...prev, [id]: true }));
+      requestAnimationFrame(() => document.querySelector(`[data-toolbox-group="${id}"]`)?.scrollIntoView({ block: 'nearest' }));
+    },
   };
+  const renderDesktopLeftToolbox = () => (
+    <DesktopLeftToolbox
+      isDark={cadTheme === 'dark'}
+      lang={i18n.language}
+      collapsed={toolboxCollapsed}
+      search={desktopToolboxSearch}
+      categoryOpen={toolboxCategoryOpen}
+      groups={DESKTOP_TOOLBOX_GROUPS}
+      subcircuits={customSubcircuits}
+      actions={toolboxActions}
+    />
+  );
 
   // Render Desktop Bottom Status Bar - Jitter Free Absolute Center and Tabular-Nums
   const renderDesktopStatusBar = () => {
@@ -8882,23 +8431,22 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               );
             })}
 
-            {/* Render Wires */}
-            {wires.map((wire) => {
+            {/* Render Wires: their strokes go to the wire layer (wireCanvas.tsx) unless the picture export asks for SVG */}
+            {(() => {
+            const wireStrokes: WireToDraw[] = [];
+            const dark = cadTheme === 'dark';
+            const wireEls = wires.map((wire) => {
               const fromPin = findPinById(wire.fromPinId);
               const toPin = findPinById(wire.toPinId);
               if (!fromPin && !wire.branchPoint && !wire.startPoint) return null;
               if (!toPin && !wire.endPoint) return null;
 
-              // Wire colours: a multi-bit wire is one colour (black, here the theme's ink), an
-              // unknown bundle gray, a width error orange; only 1-bit wires show 0/1/x levels
+              // Wire colours (wireLook): only 1-bit wires show 0/1/x levels; the tooltip below tells the value
               const wireWidth = wire.width ?? 1;
               const isMulti = wireWidth > 1;
               const isWidthErr = !!wire.widthError;
               const isHigh = !isMulti && !isWidthErr && wire.value === 1;
               const isError = !isWidthErr && (wire.hasConflict || wire.value === 'E');
-              const isFloating = !isMulti && !isWidthErr && (wire.value === 'Z' || wire.value === 'X');
-              const isMultiUnknown = isMulti && !!wire.bits && wire.bits.every((b) => b === 'X' || b === 'Z');
-              const isThick = isMulti || isWidthErr;
               const isSelected = selectedWireIds.includes(wire.id);
 
               const startPt = getWireStartPt(wire);
@@ -8927,6 +8475,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               const effectiveMidX = wire.elbowX !== undefined ? snapTo10(wire.elbowX) : defaultMidX;
               const midX = effectiveMidX;
               const midY = snapTo10((startPt.y + endPt.y) / 2);
+              const look = wireLook(wire, isSelected, dark);
+              if (!wiresAsSvg) wireStrokes.push({ d: pathD, look });
               const isStraightHoriz = startPt.y === endPt.y && (!wire.waypoints || wire.waypoints.length === 0);
               const isStraightVert = startPt.x === endPt.x && (!wire.waypoints || wire.waypoints.length === 0);
 
@@ -8999,74 +8549,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                     strokeLinecap="round"
                     pointerEvents="stroke"
                   />
-                  {/* Oscillating wire: wide red halo that circles its oscillation points */}
-                  {wire.oscillating && (
-                    <path
-                      d={pathD}
-                      fill="none"
-                      stroke="#ef4444"
-                      strokeWidth={isThick ? 16 : 14}
-                      opacity={0.35}
-                      strokeLinecap="round"
-                      pointerEvents="none"
-                    />
-                  )}
-                  {/* Outer wire / glow if HIGH or SELECTED or CONFLICT. Always there, hidden when off: a running clock
-                      flips wires between 0 and 1 every frame, and adding and removing the path cost more than hiding it */}
-                  <path
-                    d={pathD}
-                    fill="none"
-                    visibility={isError || isSelected || isHigh ? undefined : 'hidden'}
-                    stroke={
-                      isError
-                        ? (cadTheme === 'dark' ? '#fb7185' : '#fca5a5')
-                        : isSelected
-                        ? (cadTheme === 'dark' ? '#38bdf8' : '#93c5fd')
-                        : (cadTheme === 'dark' ? '#4ade80' : '#86efac')
-                    }
-                    strokeWidth={isError || isSelected ? (isThick ? 11 : 8) : 7}
-                    opacity={isError || isSelected ? (cadTheme === 'dark' ? 0.85 : 0.8) : cadTheme === 'dark' ? 0.75 : 0.6}
-                    strokeLinecap="round"
-                    pointerEvents="none"
-                  />
-                  {/* Visible wire path */}
-                  <path
-                    d={pathD}
-                    fill="none"
-                    pointerEvents="none"
-                    stroke={
-                      isWidthErr
-                        ? '#ff7b00'
-                        : isError
-                        ? '#ef4444'
-                        : isSelected
-                        ? (cadTheme === 'dark' ? '#38bdf8' : '#2563eb')
-                        : isHigh
-                        ? (cadTheme === 'dark' ? '#22c55e' : '#16a34a')
-                        : isFloating
-                        ? (cadTheme === 'dark' ? '#818cf8' : '#4f46e5')
-                        : isMultiUnknown
-                        ? (cadTheme === 'dark' ? '#64748b' : '#94a3b8')
-                        : isMulti
-                        ? (cadTheme === 'dark' ? '#e2e8f0' : '#1e293b')
-                        : (cadTheme === 'dark' ? '#334155' : '#64748b')
-                    }
-                    strokeWidth={
-                      isThick
-                        ? isSelected
-                          ? 5.5
-                          : 4.5
-                        : isError
-                        ? 3.5
-                        : isSelected
-                        ? 3.5
-                        : isHigh
-                        ? 3
-                        : 2.5
-                    }
-                    strokeDasharray={isError ? '6,4' : isSelected ? '6,3' : undefined}
-                    strokeLinecap="round"
-                  />
+                  {/* Halo, glow and visible stroke: on the wire layer, as SVG for the picture export */}
+                  {wiresAsSvg && <WireLookPaths d={pathD} look={look} />}
 
                   {/* Width mismatch label ("Incompatible widths"), once per wire group */}
                   {isWidthErr && errorLabelWireIds.has(wire.id) && (() => {
@@ -9268,35 +8752,24 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                   })()}
                 </g>
               );
-            })}
-
-            {/* Dynamic solder dots (strictly rendered at locations with >= 3 wire endpoints) */}
-            {circuitJunctions.map((j, idx) => (
-              <g key={`dynamic_junc_${j.x}_${j.y}_${idx}`} className="pointer-events-none">
-                <circle
-                  cx={j.x}
-                  cy={j.y}
-                  r={j.width > 1 || j.widthError ? 6 : 4.5}
-                  fill={
-                    j.widthError
-                      ? '#ff7b00'
-                      : j.hasConflict || j.value === 'E'
-                      ? '#ef4444'
-                      : j.width > 1
-                      ? j.unknown
-                        ? (cadTheme === 'dark' ? '#64748b' : '#94a3b8')
-                        : (cadTheme === 'dark' ? '#e2e8f0' : '#1e293b')
-                      : j.value === 1
-                      ? (cadTheme === 'dark' ? '#22c55e' : '#16a34a')
-                      : j.value === 'Z' || j.value === 'X'
-                      ? (cadTheme === 'dark' ? '#818cf8' : '#4f46e5')
-                      : (cadTheme === 'dark' ? '#94a3b8' : '#1e293b')
-                  }
-                  stroke={cadTheme === 'dark' ? '#0f172a' : '#ffffff'}
-                  strokeWidth={1.5}
-                />
-              </g>
-            ))}
+            });
+            return (
+              <>
+                {!wiresAsSvg && <WireCanvas wires={wireStrokes} junctions={circuitJunctions} dark={dark} pan={panOffset} zoom={zoom} />}
+                {wireEls}
+                {/* Dynamic solder dots (strictly rendered at locations with >= 3 wire endpoints) */}
+                {wiresAsSvg &&
+                  circuitJunctions.map((j, idx) => {
+                    const jl = junctionLook(j, dark);
+                    return (
+                      <g key={`dynamic_junc_${j.x}_${j.y}_${idx}`} className="pointer-events-none">
+                        <circle cx={j.x} cy={j.y} r={jl.r} fill={jl.fill} stroke={jl.ring} strokeWidth={1.5} />
+                      </g>
+                    );
+                  })}
+              </>
+            );
+            })()}
 
             {/* Dynamic active wire being drawn (direction-locked L-bend preview) */}
             {wiringFrom && (() => {
@@ -11147,6 +10620,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                   { key: '0', desc: tc('shortcuts.resetView') },
                   { key: 'Esc', desc: tc('shortcuts.escape') },
                   { key: tc('shortcuts.kDoubleClick'), desc: tc('shortcuts.rename') },
+                  ...(desktopMode ? [{ key: 'Ctrl + B', desc: tc('shortcuts.toolbox') }] : []),
                 ].map((item, idx) => (
                   <div
                     key={idx}
@@ -12036,8 +11510,11 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
           onThemeChange={(theme) => theme !== cadTheme && toggleCadTheme()}
           gridMode={gridMode}
           onGridModeChange={setGridMode}
-          showToolbox={showLeftToolbox}
-          onShowToolboxChange={setShowLeftToolbox}
+          toolbox={!showLeftToolbox ? 'hidden' : toolboxCollapsed ? 'collapsed' : 'shown'}
+          onToolboxChange={(mode) => {
+            setShowLeftToolbox(mode !== 'hidden');
+            if (mode !== 'hidden') setToolboxCollapsed(mode === 'collapsed');
+          }}
         />
       )}
 
@@ -12857,6 +12334,9 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
           </div>
         </div>
       )}
+
+      {/* Serial terminal windows of UART / Terminal parts */}
+      <TerminalWindows components={components} dark={cadTheme === 'dark'} clockHz={clockHz} />
 
       {/* Telnet terminal windows (Aşama 5c-2b) */}
       {terminalWins.map((w) => {

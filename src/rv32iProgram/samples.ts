@@ -1,13 +1,24 @@
-// The sample programs of the C / C++ program window (v2.0 step D): small ones for the RV32I template and two games
-// for the RV32I Game Console. A sample replaces the program's files (ProgramDialog asks first); `preset` is the
-// circuit it needs (the game console has all of the template's I/O too, so every sample runs there).
+// The sample programs of the C / C++ program window (v2.0 step D): small ones for the RV32I template, games for the
+// RV32I Game Console (Bricks in C++), two programs of the 3D graphics chip, one of the expansion bus example and one
+// for each built-in chip attached through the expansion bus (UART, VGA text, tile and sprite). A sample replaces the program's files
+// (ProgramDialog asks first); `preset` is the circuit it needs (the game console has all of the template's I/O too,
+// so every sample runs there).
 import type { Rv32iProgram } from './model';
 import { RV32I_DEFAULT_OPTIMIZATION } from './model';
 import { BLOCKS_C } from './samples/blocks';
+import { CUBE3D_C, SHAPES3D_C } from './samples/graphics3d';
+import { BRICKS_CPP } from './samples/bricks';
 import { SNAKE_C } from './samples/snake';
+import { EXPANSION_C } from './samples/expansion';
+import { SERIAL_C } from './samples/serial';
+import { VGA_TEXT_C } from './samples/vgaText';
+import { TILE_SPRITE_C } from './samples/tileSprite';
+import { BRICK6_C } from './samples/brick';
+import { BRICK_H } from './samples/brickHeader';
+import { BRICK1_C, BRICK2_C, BRICK3_C, BRICK4_C, BRICK5_C } from './samples/brickSteps';
 import { FIBONACCI_C, HELLO_C, SWITCHES_C } from './samples/small';
 
-export type Rv32iSamplePreset = 'rv32i_template' | 'rv32i_game';
+export type Rv32iSamplePreset = 'rv32i_template' | 'rv32i_game' | 'rv32i_expansion' | 'rv32i_uart' | 'rv32i_vga_text' | 'rv32i_tilesprite' | `rv32i_brick_${number}`;
 
 export interface Rv32iSample {
   id: string;
@@ -18,13 +29,35 @@ export interface Rv32iSample {
   preset: Rv32iSamplePreset;
 }
 
-const sample = (id: string, preset: Rv32iSamplePreset, text: string): Rv32iSample => ({
+const sample = (id: string, preset: Rv32iSamplePreset, text: string, name = 'main.c'): Rv32iSample => ({
   id,
   nameKey: `samples.${id}.name`,
   descriptionKey: `samples.${id}.description`,
-  files: [{ name: 'main.c', text }],
+  files: [{ name, text }],
   preset,
 });
+
+/** A Brick Game step's sample: main.c and brick.h, for the step's preset (src/presets/rv32i/brick.ts) */
+function brickSample(step: number, text: string): Rv32iSample {
+  return {
+    ...sample(`brick${step}`, `rv32i_brick_${step}`, text),
+    files: [
+      { name: 'main.c', text },
+      { name: 'brick.h', text: BRICK_H },
+    ],
+  };
+}
+
+/** The i18n keys of the notice after loading a sample and of the mark beside its name in the list ('': no mark) */
+export function samplePresetKeys(s: Rv32iSample): { loaded: string; mark: string } {
+  if (s.preset === 'rv32i_game') return { loaded: 'samples.loadedGame', mark: 'samples.gameMark' };
+  if (s.preset === 'rv32i_expansion') return { loaded: 'samples.loadedExpansion', mark: 'samples.expansionMark' };
+  if (s.preset === 'rv32i_uart') return { loaded: 'samples.loadedUart', mark: 'samples.uartMark' };
+  if (s.preset === 'rv32i_vga_text') return { loaded: 'samples.loadedVgaText', mark: 'samples.vgaTextMark' };
+  if (s.preset === 'rv32i_tilesprite') return { loaded: 'samples.loadedTileSprite', mark: 'samples.tileSpriteMark' };
+  if (s.preset.startsWith('rv32i_brick_')) return { loaded: 'samples.loadedBrick', mark: 'samples.brickMark' };
+  return { loaded: 'samples.loaded', mark: '' };
+}
 
 export const RV32I_SAMPLES: readonly Rv32iSample[] = [
   sample('hello', 'rv32i_template', HELLO_C),
@@ -32,6 +65,15 @@ export const RV32I_SAMPLES: readonly Rv32iSample[] = [
   sample('switches', 'rv32i_template', SWITCHES_C),
   sample('snake', 'rv32i_game', SNAKE_C),
   sample('blocks', 'rv32i_game', BLOCKS_C),
+  sample('shapes3d', 'rv32i_game', SHAPES3D_C),
+  sample('cube3d', 'rv32i_game', CUBE3D_C),
+  sample('bricks', 'rv32i_game', BRICKS_CPP, 'main.cpp'),
+  sample('expansion', 'rv32i_expansion', EXPANSION_C),
+  sample('serial', 'rv32i_uart', SERIAL_C),
+  sample('vgaText', 'rv32i_vga_text', VGA_TEXT_C),
+  sample('tileSprite', 'rv32i_tilesprite', TILE_SPRITE_C),
+  // The Brick Game build: a program for each step's preset, with the device's header
+  ...[BRICK1_C, BRICK2_C, BRICK3_C, BRICK4_C, BRICK5_C, BRICK6_C].map((text, i) => brickSample(i + 1, text)),
 ];
 
 export const rv32iSample = (id: string): Rv32iSample | undefined => RV32I_SAMPLES.find((s) => s.id === id);

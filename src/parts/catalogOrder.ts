@@ -6,7 +6,9 @@ export const CATALOG_ORDER: readonly string[] = [
   'switch', 'switchSmall', 'pushbutton', 'clock', 'vcc', 'gnd', 'constant', 'tunnel', 'pullResistor', 'transistor',
   'transmissionGate', 'passSwitch', 'twoWaySwitch', 'slider', 'programmableGenerator', 'twoPinLed', 'toneGenerator',
   'digitalOscilloscope', 'powerOnReset', 'doNotConnect', 'dipSwitch', 'joystick', 'matrixKeypad', 'portIo',
-  'binToBcd', 'bcdToSevenSegment', 'rgbVideo', 'graphics3d', 'keyboard', 'tty', 'telnet', 'realTimeClock', 'asciiKeyboard', 'not',
+  'binToBcd', 'bcdToSevenSegment', 'rgbVideo', 'graphics3d',
+  'vgaTiming', 'vgaMonitor', 'vgaText',
+  'keyboard', 'tty', 'telnet', 'realTimeClock', 'asciiKeyboard', 'not',
   'buffer', 'and', 'or', 'nand', 'nor', 'xor', 'xnor', 'oddParity', 'evenParity', 'pla', 'plaRom', 'triState',
   'controlledInverter', 'led', 'probe', 'buzzer', 'hexDigit', 'ledBar', 'dotMatrix', 'rgbLed', 'textLabel', 'image',
   'sevenSegment', 'srLatch', 'halfAdder', 'fullAdder', 'halfSubtractor', 'fullSubtractor', 'bcdTo7Seg', 'splitter4',
@@ -25,4 +27,7 @@ export const CATALOG_ORDER: readonly string[] = [
   'ttl74670', 'ttl74688', 'ttl744017', 'ttl744060', 'ttl744075', 'ttl744094', 'ttl747266', 'blifCircuit',
   'vhdlEntity', 'verilogEntity', 'tclGeneric', 'socBus', 'socMemory', 'rv32im', 'nios2', 'socPio', 'socJtagUart',
   'socVga', 'socDma', 'reptarLocalBus',
+  // UART and Terminal (serial monitor)
+  'uart',
+  'terminal',
 ];

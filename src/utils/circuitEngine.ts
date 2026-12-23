@@ -61,10 +61,24 @@ import { currentLanguage, type Language } from '../i18n';
 import { rv32iTemplate } from '../presets/rv32i/template';
 import { rv32iGame } from '../presets/rv32i/game';
 import { rv32iSkeleton } from '../presets/rv32i/skeleton';
+import { rv32iExpansionDemo } from '../presets/rv32i/expansionDemo';
+import { rv32iUartConsole } from '../presets/rv32i/uartConsole';
+import { rv32iVgaTextConsole } from '../presets/rv32i/vgaTextConsole';
+import { rv32iTileSpriteConsole } from '../presets/rv32i/tileSpriteConsole';
+import { PERIPH_IMAGES } from '../presets/rv32i/periphImages';
+import { withProgramImage } from '../presets/rv32i/programImage';
+import { rv32iBrick } from '../presets/rv32i/brick';
+import { BRICK_IMAGES } from '../presets/rv32i/brickImages';
+import { BRICK_STEPS, brickPresetId } from '../presets/rv32i/brickMap';
 import { lds16Preset } from '../ownIsa/sample/preset';
 import { handCopies } from './handedCopies';
 import { configureG3d } from '../parts/graphics3d/model';
 import { g3dDemoProgram } from '../parts/graphics3d/demo';
+import { vgaTestPatternPreset, vgaTextDemoPreset, vgaTextGatesPreset, vgaTimingGatesPreset } from '../presets/vga';
+import { terminalEchoPreset, terminalHelloPreset, uartGatesEchoPreset, uartGatesRxPreset, uartGatesTxPreset } from '../parts/terminal/demo';
+import { configureTs } from '../parts/tileSprite/model';
+import { tsDemoMemory, tsDemoProgram } from '../parts/tileSprite/demo';
+import { tsRefPreset } from '../presets/tileSpriteRef/preset';
 export {
   ALU_OP_BITS,
   ALU_OPS,
@@ -3392,6 +3406,61 @@ function graphics3dPreset(): RawPreset {
   };
 }
 
+function tileSpritePreset(): RawPreset {
+  // Tile and sprite graphics processor: its video memory comes loaded with the seaside scene (tileSprite/demo.ts); a
+  // ROM sequencer moves it. A 4-bit step counter on the clock and an 8-bit frame counter on the chip's VBLANK output
+  // join into the 12-bit address of a 4096 x 29 ROM: frame f's 16 bus writes (ADDR in bits 28:16, DATA in bits
+  // 15:0), repeated until the next vertical blank moves on to frame f + 1. The beam runs 8 lines a clock (33 clocks a
+  // frame), so at 1000 Hz the scene moves about 30 frames a second; the button resets the chip and both counters
+  const clk = busPart('clock', 40, 60, FROM_DICT, 'ts_clk', { state: { frequencyHz: 1000 } });
+  const rst = busPart('pushbutton', 40, 200, FROM_DICT, 'ts_rst');
+  const we = busPart('vcc', 40, 340, FROM_DICT, 'ts_we');
+  const step = busPart('counter', 180, 40, FROM_DICT, 'ts_step', { configure: (c) => configureMem(c, { width: 4 }) });
+  const frame = busPart('counter', 180, 260, FROM_DICT, 'ts_frame', { configure: (c) => configureMem(c, { width: 8 }) });
+  const join = busPart('splitter', 360, 140, FROM_DICT, 'ts_join', {
+    splitter: { incoming: 12, fanout: 2, bitEnd: [...Array<number>(4).fill(1), ...Array<number>(8).fill(2)] },
+    rotation: 180,
+  });
+  const program = tsDemoProgram();
+  const pages: Record<string, number[]> = {};
+  for (let i = 0; i < program.length; i += MEM_PAGE_SIZE) pages[String(i / MEM_PAGE_SIZE)] = program.slice(i, i + MEM_PAGE_SIZE);
+  const rom = busPart('rom', 480, 60, FROM_DICT, 'ts_rom', {
+    configure: (c) => configureRam(c, { addrWidth: 12, dataWidth: 29 }),
+    state: { memPages: pages },
+  });
+  const split = busPart('splitter', 700, 80, FROM_DICT, 'ts_split', {
+    splitter: { incoming: 29, fanout: 2, appear: 'right', bitEnd: [...Array<number>(16).fill(1), ...Array<number>(13).fill(2)] },
+  });
+  const chip = busPart('tileSprite', 820, 40, FROM_DICT, 'ts_chip', {
+    configure: (c) => {
+      const cfg = configureTs(c, { height: 240, scale: 2, limit: 8, timing: -3 });
+      const part = cfg.state.part as { run?: unknown };
+      return { ...cfg, state: { ...cfg.state, part: { ...part, run: { ctrl: 7, sx: 0, sy: 0, vaddr: 0, line: 0, phase: 0, frame: 0, flags: 0, mem: tsDemoMemory() } } } };
+    },
+    state: { labelPos: 'top' },
+  });
+  const { wires, link } = busWires();
+  link(clk, clk.outputs[0], step, pk(step, 'clk'));
+  link(rst, rst.outputs[0], step, pk(step, 'clr'));
+  link(chip, pk(chip, 'vbl'), frame, pk(frame, 'clk'));
+  link(rst, rst.outputs[0], frame, pk(frame, 'clr'));
+  link(step, pk(step, 'q'), join, join.outputs[0]);
+  link(frame, pk(frame, 'q'), join, join.outputs[1]);
+  link(join, join.inputs[0], rom, pk(rom, 'a'));
+  link(rom, pk(rom, 'd'), split, split.inputs[0]);
+  link(split, split.outputs[0], chip, pk(chip, 'din'));
+  link(split, split.outputs[1], chip, pk(chip, 'addr'));
+  link(clk, clk.outputs[0], chip, pk(chip, 'clk'));
+  link(we, we.outputs[0], chip, pk(chip, 'we'));
+  link(rst, rst.outputs[0], chip, pk(chip, 'rst'));
+  return {
+    id: 'tilesprite_seaside_demo',
+    category: 'music_graphics',
+    components: [clk, rst, we, step, frame, join, rom, split, chip],
+    wires,
+  };
+}
+
 function busAluPreset(): RawPreset {
   const a = busPart('switch', 60, 120, FROM_DICT, 'bal_a', { width: 4, state: { inputValue: 7 } });
   const b = busPart('switch', 60, 220, FROM_DICT, 'bal_b', { width: 4, state: { inputValue: 5 } });
@@ -3633,6 +3702,14 @@ const RAW_CIRCUIT_PRESETS: RawPreset[] = [
   // Its game variant (v2.0 D: screen, joystick, buttons, buzzer) and the "build it yourself" circuit (C-6)
   { id: 'rv32i_game', category: 'processor', ...rv32iGame() },
   { id: 'rv32i_skeleton', category: 'processor', ...rv32iSkeleton() },
+  // The expansion bus with an example peripheral of the user's kind (an IC of standard parts) on slot 0
+  { id: 'rv32i_expansion', category: 'processor', ...rv32iExpansionDemo() },
+  // The built-in chips attached through the expansion bus with tunnels and glue logic, each running its C sample
+  { id: 'rv32i_uart', category: 'processor', timing: 'fast', ...withProgramImage(rv32iUartConsole(), PERIPH_IMAGES.serial) },
+  { id: 'rv32i_vga_text', category: 'processor', timing: 'fast', ...withProgramImage(rv32iVgaTextConsole(), PERIPH_IMAGES.vgaText) },
+  { id: 'rv32i_tilesprite', category: 'processor', timing: 'fast', ...withProgramImage(rv32iTileSpriteConsole(), PERIPH_IMAGES.tileSprite) },
+  // The Brick Game device, built in six steps (a classic monochrome handheld: 10 x 20 dot field, digits, buttons)
+  ...Array.from({ length: BRICK_STEPS }, (_, i) => ({ id: brickPresetId(i + 1), category: 'processor' as const, timing: 'fast' as const, ...rv32iBrick(i + 1, undefined, undefined, BRICK_IMAGES[i]) })),
   // The own-ISA sample processor (v2.0 step B): LDS-16, a 16-bit CPU that is not RISC-V
   { id: 'own_isa_cpu', category: 'processor', ...lds16Preset() },
   chiptuneMusicBoxPreset(),
@@ -3641,6 +3718,20 @@ const RAW_CIRCUIT_PRESETS: RawPreset[] = [
   asciiKeyboardPreset(),
   rgbMatrixPreset(),
   graphics3dPreset(),
+  // VGA: generator + frame buffer + monitor, the text controller, and both built from standard parts (presets/vga)
+  { id: 'vga_test_pattern', category: 'music_graphics', timing: 'fast', ...vgaTestPatternPreset() },
+  { id: 'vga_text_demo', category: 'music_graphics', timing: 'fast', ...vgaTextDemoPreset() },
+  { id: 'vga_timing_gates', category: 'music_graphics', timing: 'fast', ...vgaTimingGatesPreset() },
+  { id: 'vga_text_gates', category: 'music_graphics', timing: 'fast', ...vgaTextGatesPreset() },
+  // UART and Terminal (serial monitor), and a UART built from standard parts in three steps
+  { id: 'terminal_uart_hello', category: 'music_graphics', ...terminalHelloPreset() },
+  { id: 'terminal_uart_echo', category: 'music_graphics', ...terminalEchoPreset() },
+  { id: 'uart_gates_tx', category: 'music_graphics', ...uartGatesTxPreset() },
+  { id: 'uart_gates_rx', category: 'music_graphics', ...uartGatesRxPreset() },
+  { id: 'uart_gates_echo', category: 'music_graphics', ...uartGatesEchoPreset() },
+  tileSpritePreset(),
+  { id: 'tilesprite_ref_step1', category: 'music_graphics', timing: 'fast', ...tsRefPreset(1) },
+  { id: 'tilesprite_ref_step2', category: 'music_graphics', timing: 'fast', ...tsRefPreset(2) },
   busSplitJoinPreset(),
   busAluPreset(),
   busSignExtendPreset(),
@@ -3674,6 +3765,7 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = RAW_CIRCUIT_PRESETS.map((raw) =>
     },
     wires: repairWires(raw.wires, raw.components),
     ...(raw.subcircuits ? { subcircuits: raw.subcircuits } : {}),
+    ...(raw.timing ? { timing: raw.timing } : {}),
   };
 });
 
