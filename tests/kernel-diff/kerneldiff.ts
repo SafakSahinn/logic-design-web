@@ -12,7 +12,7 @@ import '../fast-diff/det';
 // vga*, rm*, rn*); dip*, ss* and icf* change the inputs between runs as the app does (the steady sources must follow).
 import { resetDet } from '../fast-diff/det';
 import { createHash } from 'node:crypto';
-import type { CircuitComponentInstance, CircuitWire } from '../../src/types/circuit';
+import type { CircuitComponentInstance, CircuitPin, CircuitWire } from '../../src/types/circuit';
 import type { SignalValue } from '../../src/types/logic';
 import { applyTruthTableInputs, CIRCUIT_PRESETS, createClockRunner, createComponentInstance, pinKey, setBitWidth, setKernelRuns, setRtcClock, simulateCircuit, tickClocks, updatePinPositions } from '../../src/utils/circuitEngine';
 import { allParts, configureArithPins, configureDipSwitchPins, configureMemPins, configurePlexer, configureRamPins, configureSplitter, getPart, ramPinKeys, toggleDipSwitch } from '../../src/parts';
@@ -36,11 +36,23 @@ import { configureIo5Pins, io5PinKey } from '../../src/parts/shared/io5';
 import { configureIo5cPins, io5cPinKey } from '../../src/parts/shared/io5c';
 import { togglePortPin } from '../../src/parts/portIo/model';
 import { telnetReceive } from '../../src/parts/telnet/model';
+import { configureOscPins } from '../../src/parts/digitalOscilloscope/model';
 // Slider, matrix keypad, pass and two-way switch (xin*)
 import { configureExtraSwitch, configureSlider, setKeypadKey, setSliderPosition, sliderPosition } from '../../src/parts';
 import { createKernelRunner, KernelEngine, kernelSimulate } from '../../src/kernel/engine';
 import { setIcWarmStarts } from '../../src/kernel/ic';
-import { buildSubcircuitFromSelection, createSubcircuitInstance, getSubcircuitDefinition, registerSubcircuit, subcircuitIsPure } from '../../src/utils/subcircuitManager';
+import {
+  buildSubcircuitFromSelection,
+  createSubcircuitInstance,
+  evaluateSubcircuitStateful,
+  getSubcircuitDefinition,
+  registerSubcircuit,
+  subcircuitIsPure,
+  subcircuitPortWidth,
+  subcircuitPureDeps,
+} from '../../src/utils/subcircuitManager';
+import { setRegisterEdgeOnce } from '../../src/parts/shared/memoryRegisterKernel';
+import { setKernelFlattenIcs } from '../../src/kernel/flatten';
 import type { CustomSubcircuit } from '../../src/types/circuit';
 import { widthMask } from '../../src/kernel/types';
 import { generateVerilog, generateVHDL } from '../../src/utils/hdlGenerator';
@@ -56,6 +68,10 @@ type W = CircuitWire;
 setRtcClock(() => 1_700_000_000_000);
 // The engine's side is the engine itself: its fast mode would else run these circuits on the kernel
 setKernelRuns(false);
+// LDS_REGISTER_EDGE_ONCE=0: the register edge-once rule off (on by default)
+if (process.env.LDS_REGISTER_EDGE_ONCE) setRegisterEdgeOnce(process.env.LDS_REGISTER_EDGE_ONCE !== '0');
+// LDS_FLATTEN_ICS=0: ICs run nested; =stateful: every IC flattened, inexact (exact flattening is on by default, src/kernel/flatten.ts)
+if (process.env.LDS_FLATTEN_ICS) setKernelFlattenIcs(process.env.LDS_FLATTEN_ICS === 'stateful' ? 'stateful' : process.env.LDS_FLATTEN_ICS !== '0');
 const FAST = { timing: 'fast' } as const;
 const FUZZ = Number(process.env.KERNEL_DIFF_FUZZ ?? 3000);
 const list = process.argv.includes('--list');
@@ -74,12 +90,14 @@ function trace(comps: C[], wires: W[], ticks: number, kernel: boolean, hooked = 
   const sim = (c: C[], w: W[]) => (kernel ? kernelSimulate(c, w)! : simulateCircuit(c, w, undefined, FAST));
   const given = h([comps, strip(wires)]);
   const states: [C[], W[], boolean | undefined][] = [];
+  // (an oscillating run: the wires and ICs it names, as the canvas marks them)
+  const named = (r: ReturnType<typeof sim>) => (r.oscillating ? ` ${[...(r.oscillatingWireIds ?? [])].sort()}|${[...(r.oscillatingCompIds ?? [])].sort()}` : '');
   let s = sim(comps, wires);
-  out.push(line(s.components, s.wires, s.oscillating));
+  out.push(line(s.components, s.wires, s.oscillating) + named(s));
   states.push([s.components, s.wires, s.oscillating]);
   for (let t = 1; t <= ticks; t++) {
     s = sim(tickClocks(between ? between(t, s.components) : s.components), s.wires);
-    out.push(line(s.components, s.wires, s.oscillating));
+    out.push(line(s.components, s.wires, s.oscillating) + named(s));
     states.push([s.components, s.wires, s.oscillating]);
   }
   setKernelRuns(false);
@@ -87,7 +105,7 @@ function trace(comps: C[], wires: W[], ticks: number, kernel: boolean, hooked = 
   // a tick whose result hashes differently now is marked
   if (h([comps, strip(wires)]) !== given) out.push('input changed');
   states.forEach(([c, w, osc], t) => {
-    if (line(c, w, osc) !== out[t]) out[t] += ' changed later';
+    if (!out[t].startsWith(line(c, w, osc))) out[t] += ' changed later';
   });
   return out;
 }
@@ -156,7 +174,10 @@ function show(comps: C[], wires: W[]) {
   console.log(`  oscillating: engine ${!!e.oscillating} kernel ${!!k.oscillating}`);
 }
 
+/** KERNEL_DIFF_ONLY=<name>,...: only those circuits (a quick look at a few); <prefix>* every circuit whose name starts so */
+const ONLY = process.env.KERNEL_DIFF_ONLY?.split(',');
 function runCase(name: string, comps: C[], wires: W[], ticks: number, between?: Between) {
+  if (ONLY && !ONLY.some((o) => (o.endsWith('*') ? name.startsWith(o.slice(0, -1)) : name.startsWith(o + ' ')))) return;
   if (SHOW && name.startsWith(SHOW + ' ')) {
     console.log(name);
     show(comps, wires);
@@ -408,6 +429,7 @@ const A1C_GROUPS: {
         color: models.length > 0 && rnd(3) !== 0 ? pick(models).id : pick(VIDEO_COLOR_MODELS).id,
         reset: pick(['async', 'sync'] as const),
         cursor: rnd(2) === 0,
+        frame: rnd(2) === 0,
       });
       const st = { ...c.state };
       // Now and then a painted screen, a reset one (undefined pages), stored coordinates, data and a clock level
@@ -419,6 +441,11 @@ const A1C_GROUPS: {
         st.videoData = rnd(9) - 1;
       }
       if (rnd(4) === 0) st.lastClk = pick([0, 1, 'X', 'E'] as SignalValue[]);
+      // With the frame latch, now and then a stored FR level and a shown image (the painted one, a black one, another)
+      if (st.videoFrameLatch) {
+        if (rnd(3) === 0) st.lastFr = pick([0, 1, 'X', 'Z'] as SignalValue[]);
+        if (rnd(3) === 0) st.videoShown = pick([st.videoPages ?? null, null, { 0: Array.from({ length: VIDEO_PAGE_SIZE }, () => rnd(2 ** 24)) }]);
+      }
       return updatePinPositions({ ...c, state: st });
     },
     // 1 to 5 bits (the coordinates), 7 and 8 (the palettes), 3 and 4 (the small colour models), 12 to 24 now and then
@@ -496,6 +523,39 @@ const A1C_GROUPS: {
     width: (_k, rnd) => 2 + rnd(4),
     sameWidth: true,
     extra: ['clock', 'register', 'adder', 'comparator'],
+  },
+  {
+    // The digital oscilloscope through its own simulate: 1 to 5 inputs, 4 to 12 cycles, now and then a diagram already
+    // drawn (a saved project); open pins read NIL
+    name: 'osc',
+    types: ['digitalOscilloscope'],
+    setup: (c, _width, rnd) => {
+      c = updatePinPositions(configureOscPins(c, { inputs: 1 + rnd(5), states: 4 + rnd(9), showClock: rnd(2) === 1 }));
+      if (rnd(4) === 0) {
+        const len = 2 * (c.state.oscStates ?? 10);
+        const rows = Array.from({ length: c.inputs.length - 2 }, () => Array.from({ length: len }, () => '01-'[rnd(3)]).join(''));
+        c = { ...c, state: { ...c.state, oscRows: rows, oscUsed: rnd(len), oscLastClk: [0, 1][rnd(2)] as never } };
+      }
+      return c;
+    },
+    width: () => 1,
+    extra: ['clock', 'clock', 'flipFlopT', 'counter'],
+  },
+  {
+    // The range check: random bounds (now and then lo = hi, lo > hi, or past the width), signed or unsigned; a fifth of
+    // the circuits 32 bits wide
+    name: 'range',
+    types: ['rangeCheck'],
+    setup: (c, width, rnd) => {
+      c = updatePinPositions(configureArithPins(c, { width }));
+      const any = () => (rnd(8) === 0 ? rnd(2 ** 31) - 2 ** 30 : rnd(2 ** Math.min(width, 30)) - (rnd(2) ? 2 ** Math.min(width - 1, 29) : 0));
+      const lo = any();
+      const hi = rnd(5) === 0 ? lo : any();
+      return { ...c, state: { ...c.state, arithMode: rnd(2) ? 'signed' : 'unsigned', rangeLo: lo, rangeHi: hi } };
+    },
+    width: (k, rnd) => (k % 5 === 0 ? 32 : 1 + rnd(8)),
+    sameWidth: true,
+    extra: ['clock', 'counter', 'counter', 'adder'],
   },
 ];
 const A1C_BASE = ['switch', 'switch', 'constant', 'and', 'xor', 'not', 'flipFlopD', 'flipFlopT', 'probe', 'led', 'splitter'];
@@ -1228,6 +1288,103 @@ const steadyCases: string[] = [];
 }
 
 /**
+ * Pulled buses wired by hand: tri-state buses as in tb*, with one or two pull resistors (0, 1 or X each) on the bus, so
+ * the bus floats to its pull, to E (differing pulls) or is driven over it; on a 4-bit bus now and then a splitter, a
+ * pull on one of its fans (the pulled bits joined across the splitter), a probe on each fan; TTL chips with a pin of
+ * their own pulled up (the pull of a part's pin).
+ */
+const pullCases: string[] = [];
+{
+  let n = 0;
+  for (const width of [1, 4])
+    for (let k = 0; k < 32; k++) {
+      resetDet(276000 + n);
+      const rnd = (m: number) => Math.floor(Math.random() * m);
+      const p = `pu${n++}`;
+      let i = 0;
+      const at = (type: string) => createComponentInstance(type as never, 800 + 400 * i, 400 * (1 + (i++ % 3)), undefined, `${p}_${type}${i}`);
+      const wide = (c: C) => (width > 1 ? setBitWidth(c, width) : c);
+      const pull = () => ({ ...at('pullResistor'), state: { pullValue: [0, 1, 'X'][rnd(3)] } }) as C;
+      const clk = at('clock');
+      const vcc = at('vcc');
+      const t1 = at('flipFlopT');
+      const comps: C[] = [clk, vcc, t1];
+      const wires: W[] = [];
+      const link = (from: C, o: number, to: C, ii: number) =>
+        wires.push({ id: `${p}_w${wires.length}`, fromCompId: from.id, fromPinId: from.outputs[o].id, toCompId: to.id, toPinId: to.inputs[ii].id, value: 0 } as W);
+      link(vcc, 0, t1, 0);
+      link(clk, 0, t1, 1);
+      const enables: [C, number][] = [[clk, 0], [t1, 0], [t1, 1]];
+      const reader = wide(at(['probe', 'led', 'and'][rnd(3)]));
+      comps.push(reader);
+      // 0 to 3 drivers (none: the bus only floats to its pull)
+      const bufs = rnd(4);
+      let bus: C | undefined;
+      for (let b = 0; b < bufs; b++) {
+        const buf = wide(at(rnd(3) === 0 ? 'controlledInverter' : 'triState'));
+        const data = wide({ ...at(rnd(4) === 0 ? 'constant' : 'switch'), state: { on: rnd(2) === 1, inputValue: rnd(2 ** width), constValue: rnd(2 ** width) } } as C);
+        comps.push(buf, data);
+        link(data, 0, buf, 0);
+        const pick = rnd(4);
+        if (pick < 3) link(enables[pick][0], enables[pick][1], buf, 1);
+        link(buf, 0, reader, 0);
+        bus ??= buf;
+      }
+      const pulls = 1 + rnd(2);
+      for (let q = 0; q < pulls; q++) {
+        const r = pull();
+        comps.push(r);
+        // A pull resistor's pin joins the bus through the reader's input net (a wire from the bus driver, or a wire
+        // from the reader's pin when nothing drives it)
+        if (bus) link(bus, 0, r, 0);
+        else wires.push({ id: `${p}_w${wires.length}`, fromCompId: reader.id, fromPinId: reader.inputs[0].id, toCompId: r.id, toPinId: r.inputs[0].id, value: 0 } as W);
+      }
+      if (width === 1) {
+        const latch = at('flipFlopD');
+        comps.push(latch);
+        if (bus) link(bus, 0, latch, 0);
+        link(clk, 0, latch, 1);
+      } else if (bus && k % 2 === 0) {
+        // A splitter on the bus, a pull on one fan, a probe on each fan
+        const split = updatePinPositions(configureSplitter(at('splitter'), { incoming: 4, fanout: 2 }));
+        comps.push(split);
+        link(bus, 0, split, 0);
+        const r = pull();
+        comps.push(r);
+        link(split, rnd(2), r, 0);
+        for (let o = 0; o < 2; o++) {
+          const pr = at('probe');
+          comps.push(pr);
+          link(split, o, pr, 0);
+        }
+      }
+      const name = `${p} w${width} [${comps.map((c) => c.type).join(',')}]`;
+      pullCases.push(name);
+      runCase(name, comps, wires, 24);
+    }
+  // TTL chips with a pulled-up pin, open or driven: the 7447's BI'/RBO' and the like
+  for (const chip of Object.values(TTL_CHIPS).filter((c) => !c.expire && c.pullUp))
+    for (let k = 0; k < 4; k++) {
+      resetDet(277000 + n);
+      const rnd = (m: number) => Math.floor(Math.random() * m);
+      const p = `pu${n++}`;
+      const comps: C[] = [createComponentInstance('clock' as never, 0, 0, 'clk', `${p}_clk`)];
+      const pool = ['switch', 'switch', 'flipFlopT', 'vcc', 'gnd', 'probe', 'led'];
+      for (let q = 0; q < 6; q++) {
+        let c = createComponentInstance(pool[rnd(pool.length)] as never, 1200 + 400 * q, 800, undefined, `${p}_c${q}`);
+        if (c.type === 'switch') c = { ...c, state: { ...c.state, on: rnd(2) === 1 } };
+        comps.push(c);
+      }
+      // (last: its inputs read the parts above)
+      comps.push(placeTtlPins(createComponentInstance(`ttl${chip.id}` as never, 800, 400, undefined, `${p}_chip`)));
+      // (inputs left open now and then: a pulled-up pin then reads 1)
+      const name = `${p} [ttl${chip.id}]`;
+      pullCases.push(name);
+      runCase(name, comps, wireRandomly(p, comps, true), 24);
+    }
+}
+
+/**
  * RGB videos wired by hand (A-1c-5b), so pixels get painted and reset (random wiring rarely gives defined coordinates and
  * WE at a clock edge): a counter steps X on every rising clock edge, another steps Y at half the rate (a T flip-flop
  * halves the clock), a third counts the data; WE held at 1 or toggling, RST off or toggling at a quarter of the rate,
@@ -1286,6 +1443,55 @@ const steadyCases: string[] = [];
             link(cr, q(cr), dots, 1);
             runCase(`${p} ${sw}x${sh} ${reset}${resets ? ' rst' : ''}${toggles ? ' we-toggles' : ''} ${color} [rgbVideo]`, comps, wires, 32);
           }
+}
+
+/**
+ * The RGB video's frame latch wired by hand (vf*): the same 4x4 painter, with FR on the clock, on the slower T flip-flop
+ * (a frame every few pixels), on the slowest one, or unwired (never an edge); RST open or toggling, both reset kinds.
+ */
+{
+  let n = 0;
+  for (const reset of ['async', 'sync'] as const)
+    for (const resets of [false, true])
+      for (const fr of ['clk', 't1', 't2', 'open'] as const) {
+        resetDet(275500 + n);
+        const p = `vf${n++}`;
+        const at = (type: string, i: number) => createComponentInstance(type as never, 800 + 400 * i, 400, undefined, `${p}_${type}${i}`);
+        const clk = at('clock', 0);
+        const vcc = at('vcc', 1);
+        const gnd = at('gnd', 2);
+        const t1 = at('flipFlopT', 3);
+        const t2 = at('flipFlopT', 4);
+        const cx = configureMemPins(at('counter', 5), { width: 2 });
+        const cy = configureMemPins(at('counter', 6), { width: 2 });
+        const cd = configureMemPins(at('counter', 7), { width: 24 });
+        const video = updatePinPositions(configureVideoPins(at('rgbVideo', 8), { width: 4, height: 4, reset, frame: true }));
+        const comps = [clk, vcc, gnd, t1, t2, cx, cy, cd, video];
+        const wires: W[] = [];
+        const link = (from: C, o: number, to: C, i: number) =>
+          wires.push({ id: `${p}_w${wires.length}`, fromCompId: from.id, fromPinId: from.outputs[o].id, toCompId: to.id, toPinId: to.inputs[i].id, value: 0 } as W);
+        const q = (c: C) => c.outputs.findIndex((o) => (o.width ?? 1) === Math.max(...c.outputs.map((x) => x.width ?? 1)));
+        link(vcc, 0, t1, 0);
+        link(clk, 0, t1, 1);
+        link(vcc, 0, t2, 0);
+        link(t1, 0, t2, 1);
+        for (const [c, ck] of [[cx, clk], [cy, t1], [cd, clk]] as const) {
+          link(ck, 0, c, 1);
+          link(gnd, 0, c, 2);
+          link(gnd, 0, c, 3);
+          link(vcc, 0, c, 4);
+          link(vcc, 0, c, 5);
+        }
+        const vin = (key: string) => video.inputs.findIndex((x) => videoPinKey(video, x) === key);
+        link(resets ? t2 : gnd, 0, video, vin('rst'));
+        link(clk, 0, video, vin('clk'));
+        link(vcc, 0, video, vin('we'));
+        link(cx, q(cx), video, vin('x'));
+        link(cy, q(cy), video, vin('y'));
+        link(cd, q(cd), video, vin('data'));
+        if (fr !== 'open') link(fr === 'clk' ? clk : fr === 't1' ? t1 : t2, 0, video, vin('fr'));
+        runCase(`${p} ${reset}${resets ? ' rst' : ''} fr=${fr} [rgbVideo frame]`, comps, wires, 48);
+      }
 }
 
 /**
@@ -1775,6 +1981,8 @@ const uartCases: string[] = [];
 const IC_DEFS = Number(process.env.KERNEL_DIFF_IC_DEFS ?? 60);
 const IC_FUZZ = Number(process.env.KERNEL_DIFF_IC ?? 400);
 const IC_PURE_DEFS = Number(process.env.KERNEL_DIFF_IC_PURE ?? 40);
+const icPureFails: string[] = [];
+let icPureChecks = 0;
 const IC_FLIPS = Number(process.env.KERNEL_DIFF_IC_FLIPS ?? 60);
 {
   const g = globalThis as { localStorage?: unknown };
@@ -1890,6 +2098,39 @@ const IC_FLIPS = Number(process.env.KERNEL_DIFF_IC_FLIPS ?? 60);
     registerSubcircuit(def);
     pureDefs.push(def);
     defs.push(def);
+  }
+  // The pure ICs depend on their input ports alone: an evaluation that goes on from the inner state of the evaluations
+  // before gives what a fresh one gives; an output port keeps its bits when an input port it does not list in its
+  // pureDeps changes (the fast order and the kernel trust both)
+  resetDet(335000);
+  for (const def of pureDefs) {
+    const rnd = (n: number) => Math.floor(Math.random() * n);
+    const inPorts = def.ports.filter((p) => p.type === 'input');
+    const widths = inPorts.map((p) => subcircuitPortWidth(def, p));
+    const deps = subcircuitPureDeps(def);
+    if (!deps) {
+      icPureFails.push(`${def.name}: pure but no pureDeps`);
+      continue;
+    }
+    const value = (): SignalValue => (rnd(10) === 0 ? (['X', 'Z', 'E'] as const)[rnd(3)] : (rnd(2) as 0 | 1));
+    const vector = () => widths.map((w) => Array.from({ length: w }, value));
+    let previous: ReturnType<typeof evaluateSubcircuitStateful>['internal'] | undefined;
+    for (let t = 0; t < 24; t++) {
+      icPureChecks++;
+      const v = vector();
+      const warm = evaluateSubcircuitStateful(def, v, previous);
+      previous = warm.internal;
+      const fresh = evaluateSubcircuitStateful(def, v);
+      if (JSON.stringify(warm.outputs) !== JSON.stringify(fresh.outputs)) icPureFails.push(`${def.name}: after earlier inputs ${JSON.stringify(warm.outputs)}, fresh ${JSON.stringify(fresh.outputs)} (inputs ${JSON.stringify(v)})`);
+      const i = rnd(Math.max(1, inPorts.length));
+      if (inPorts.length === 0) continue;
+      const u = v.map((bits, j) => (j === i ? bits.map(() => value()) : bits));
+      const changed = evaluateSubcircuitStateful(def, u);
+      deps.forEach((d, o) => {
+        if (!d.includes(i) && JSON.stringify(changed.outputs[o]) !== JSON.stringify(fresh.outputs[o]))
+          icPureFails.push(`${def.name}: output ${o} changes with input ${i}, which its pureDeps ${JSON.stringify(d)} leave out`);
+      });
+    }
   }
   for (let k = 0; k < IC_FUZZ; k++) {
     resetDet(320000 + k);
@@ -2016,6 +2257,159 @@ const IC_FLIPS = Number(process.env.KERNEL_DIFF_IC_FLIPS ?? 60);
     const every = 1 + (k % 2);
     const between: Between = (tick, cs) => (tick % every !== 0 ? cs : cs.map((c) => (c.id === b0.id ? { ...c, state: { ...c.state, on: !c.state.on } } : c)));
     runCase(`${p} [compact parts IC ${def.ports.length} ports]`, comps, wires, 24, between);
+  }
+  // ICs with edge-triggered parts inside (registers, flip-flops), for the flat kernel (src/kernel/flatten.ts edgePlan):
+  // the clock port straight on their clocks (now and then through a gate, or a clear through one: those stay nested),
+  // data ports straight on sampled pins or behind gates, the parts' outputs back into gates and sampled pins, outputs
+  // from the parts and from gates mixing them with ports. Around them: the clock also into the data ports through
+  // gates, a second clock, switches clicked between runs, so a clock edge and the data behind it change together
+  const IC_EDGE = Number(process.env.KERNEL_DIFF_IC_EDGE ?? 120);
+  const edgeDefs: CustomSubcircuit[] = [];
+  for (let k = 0; k < IC_EDGE; k++) {
+    resetDet(347000 + k);
+    const rnd = (n: number) => Math.floor(Math.random() * n);
+    const p = `ice${k}`;
+    const comps: C[] = [];
+    const wires: W[] = [];
+    const add = (type: string, label?: string) => {
+      let c = createComponentInstance(type as never, 800 + 400 * comps.length, 400 * (1 + (comps.length % 5)), label, `${p}_c${comps.length}`);
+      // (a register one bit wide, as the wires around it)
+      if (type === 'register') c = configureMemPins(c, { width: 1 });
+      if (type.startsWith('flipFlop') || type === 'register') c = { ...c, state: { ...c.state, trigger: (k % 9 === 8 ? 'high' : rnd(2) ? 'rising' : 'falling') as never } };
+      comps.push(c);
+      return c;
+    };
+    const link = (from: C, o: number, to: C, i: number) =>
+      wires.push({ id: `${p}_w${wires.length}`, fromCompId: from.id, fromPinId: from.outputs[o].id, toCompId: to.id, toPinId: to.inputs[i].id, value: 0 } as W);
+    const clkIn = add('switch', 'CLK');
+    const data = Array.from({ length: 1 + rnd(3) }, (_, i) => add('switch', `D${i}`));
+    const edges = Array.from({ length: 1 + rnd(3) }, () => add(['flipFlopD', 'flipFlopT', 'flipFlopJK', 'flipFlopSR', 'register', 'flipFlopD'][rnd(6)]));
+    const gates = Array.from({ length: 1 + rnd(4) }, () => add(['and', 'or', 'xor', 'nand', 'not', 'xor'][rnd(6)]));
+    // Sources a gate or a sampled pin reads: the data ports, the parts' outputs, earlier gates
+    const srcs = (upTo: number): [C, number][] => [...data.map((d) => [d, 0] as [C, number]), ...edges.map((e) => [e, 0] as [C, number]), ...gates.slice(0, upTo).map((g) => [g, 0] as [C, number])];
+    gates.forEach((g, gi) => g.inputs.forEach((_, i) => {
+      const pool = srcs(gi);
+      const [f, o] = pool[rnd(pool.length)];
+      link(f, o, g, i);
+    }));
+    for (const e of edges) {
+      e.inputs.forEach((pin, i) => {
+        const key = pin.id.slice(pin.id.lastIndexOf('_') + 1);
+        if (key === 'clk') {
+          // (one in eight through a gate: a derived clock)
+          if (rnd(8) === 0) link(gates[rnd(gates.length)], 0, e, i);
+          else link(clkIn, 0, e, i);
+        } else if (key === 'clr' || key === 'pre') {
+          if (rnd(4) === 0) link(rnd(5) === 0 ? gates[rnd(gates.length)] : data[rnd(data.length)], 0, e, i);
+        } else if (key === 'en') {
+          if (rnd(2) === 0) {
+            const pool = srcs(gates.length);
+            const [f, o] = pool[rnd(pool.length)];
+            link(f, o, e, i);
+          }
+        } else {
+          const pool = srcs(gates.length);
+          const [f, o] = pool[rnd(pool.length)];
+          link(f, o, e, i);
+        }
+      });
+    }
+    const outs = 1 + rnd(3);
+    for (let i = 0; i < outs; i++) {
+      const o = add(rnd(3) === 0 ? 'probe' : 'led', `O${i}`);
+      const pool = [...edges.map((e) => [e, rnd(e.outputs.length)] as [C, number]), ...gates.map((g) => [g, 0] as [C, number])];
+      const [f, fo] = pool[rnd(pool.length)];
+      link(f, fo, o, 0);
+    }
+    const def = buildSubcircuitFromSelection(`ICE${k}`, `ICE${k}`, '', comps, geo(comps, wires), comps);
+    registerSubcircuit(def);
+    edgeDefs.push(def);
+  }
+  for (let k = 0; k < IC_EDGE; k++) {
+    resetDet(348000 + k);
+    const rnd = (n: number) => Math.floor(Math.random() * n);
+    const p = `icec${k}`;
+    const comps: C[] = [createComponentInstance('clock' as never, 0, 0, 'clk', `${p}_clk`)];
+    if (rnd(3) === 0) comps.push(createComponentInstance('clock' as never, 400, 0, 'clk2', `${p}_clk2`));
+    const at = (type: string) => createComponentInstance(type as never, 800 + 400 * comps.length, 400 * (1 + (comps.length % 5)), undefined, `${p}_c${comps.length}`);
+    const names: string[] = [];
+    const ics = 1 + rnd(3);
+    const size = ics + 2 + rnd(5);
+    const icAt = new Set(Array.from({ length: ics }, () => rnd(size)));
+    for (let i = 0; i < size; i++) {
+      if (icAt.has(i)) {
+        const def = edgeDefs[(k + 7 * i) % edgeDefs.length];
+        comps.push(createSubcircuitInstance(def, 800 + 400 * comps.length, 400 * (1 + (comps.length % 5))));
+        names.push(def.name);
+        continue;
+      }
+      const type = ['switch', 'xor', 'not', 'and', 'flipFlopT', 'probe'][rnd(6)];
+      comps.push(at(type));
+      names.push(type);
+    }
+    const clicked = comps.filter((c) => c.type === 'switch').map((c) => c.id);
+    const between: Between = (tick, cs) => {
+      if (clicked.length === 0 || tick % 3 !== 0) return cs;
+      const id = clicked[tick % clicked.length];
+      return cs.map((c) => (c.id === id ? getPart(c.type)!.poke!(c) : c));
+    };
+    runCase(`${p} [${names.join(',')}]`, comps, wireRandomly(p, comps), 24, between);
+  }
+  // By hand, a race the flat kernel must settle as the nested one: inside, a register and a D flip-flop clocked by CLK
+  // sample D0 XOR the flip-flop's Q (behind a gate) and D1 (straight), the register with an enable NOT D2; outside, the
+  // clock drives CLK and, through a buffer or a NOT, D0 and D2, so the edge and the data behind the gates change in one
+  // evaluation (the nested kernel samples the old data there, so does the flat one with D0 and D2 behind delays)
+  for (let k = 0; k < 4; k++) {
+    resetDet(349000 + k);
+    const p = `icer${k}`;
+    const mk = (type: string, i: number, label?: string) => createComponentInstance(type as never, 800 + 400 * i, 400 * (1 + (i % 3)), label, `${p}_in_${type}${i}`);
+    const clkIn = mk('switch', 0, 'CLK');
+    const d0 = mk('switch', 1, 'D0');
+    const d1 = mk('switch', 2, 'D1');
+    const d2 = mk('switch', 3, 'D2');
+    const x = mk('xor', 4);
+    const nt = mk('not', 5);
+    let rg = configureMemPins(mk('register', 6), { width: 1 });
+    let ff = mk('flipFlopD', 7);
+    if (k % 2 === 1) {
+      rg = { ...rg, state: { ...rg.state, trigger: 'falling' as never } };
+      ff = { ...ff, state: { ...ff.state, trigger: 'falling' as never } };
+    }
+    const q0 = mk('led', 8, 'Q0');
+    const q1 = mk('probe', 9, 'Q1');
+    const q2 = mk('led', 10, 'Q2');
+    const inner = [clkIn, d0, d1, d2, x, nt, rg, ff, q0, q1, q2];
+    const pin = (c: C, key: string) => [...c.inputs, ...c.outputs].find((q) => q.id === `${c.id}_${key}`)!;
+    const iw = (a: C, ap: CircuitPin, b: C, bp: CircuitPin) => ({ id: `${p}_iw${ap.id}${bp.id}`, fromCompId: a.id, fromPinId: ap.id, toCompId: b.id, toPinId: bp.id, value: 0 }) as W;
+    const innerWires = [
+      iw(d0, d0.outputs[0], x, x.inputs[0]),
+      iw(ff, ff.outputs[0], x, x.inputs[1]),
+      iw(x, x.outputs[0], rg, pin(rg, 'd')),
+      iw(clkIn, clkIn.outputs[0], rg, pin(rg, 'clk')),
+      iw(d2, d2.outputs[0], nt, nt.inputs[0]),
+      iw(nt, nt.outputs[0], rg, pin(rg, 'en')),
+      iw(d1, d1.outputs[0], ff, pin(ff, 'd')),
+      iw(clkIn, clkIn.outputs[0], ff, pin(ff, 'clk')),
+      iw(rg, rg.outputs[0], q0, q0.inputs[0]),
+      iw(ff, ff.outputs[0], q1, q1.inputs[0]),
+      iw(x, x.outputs[0], q2, q2.inputs[0]),
+    ];
+    const def = buildSubcircuitFromSelection(`ICER${k}`, `ICER${k}`, '', inner, geo(inner, innerWires), inner);
+    registerSubcircuit(def);
+    const at = (type: string, i: number) => createComponentInstance(type as never, 800 + 400 * i, 400, undefined, `${p}_${type}${i}`);
+    const clk = createComponentInstance('clock' as never, 0, 0, 'clk', `${p}_clk`);
+    const inv = at('not', 0);
+    const buf = at('buffer', 7);
+    const s1 = at('switch', 1);
+    const ic = createSubcircuitInstance(def, 800 + 400 * 2, 400);
+    const t = at('flipFlopT', 3);
+    const probes = [at('probe', 4), at('probe', 5), at('probe', 6)];
+    const comps = [clk, inv, buf, s1, ic, t, ...probes];
+    const ow = (from: C, o: number, to: C, i: number) => ({ id: `${p}_w${from.id}${o}${to.id}${i}`, fromCompId: from.id, fromPinId: from.outputs[o].id, toCompId: to.id, toPinId: to.inputs[i].id, value: 0 }) as W;
+    // ports in order: CLK, D0, D1, D2
+    const wires = [ow(clk, 0, ic, 0), ow(clk, 0, inv, 0), ow(clk, 0, buf, 0), ow(k < 2 ? buf : inv, 0, ic, 1), ow(s1, 0, ic, 2), ow(k < 2 ? inv : buf, 0, ic, 3), ow(ic, 0, probes[0], 0), ow(ic, 1, probes[1], 0), ow(ic, 2, probes[2], 0), ow(ic, 0, t, 0), ow(clk, 0, t, 1)];
+    const between: Between = (tick, cs) => (tick % 4 !== 0 ? cs : cs.map((c) => (c.id === s1.id ? getPart(c.type)!.poke!(c) : c)));
+    runCase(`${p} [edge race IC ${def.ports.length} ports]`, comps, wires, 24, between);
   }
 }
 
@@ -2375,6 +2769,41 @@ const fastPathHits = new Map<string, number>();
     }
 }
 
+// The range check's compute on every A of 1 to 6 bits against the bounds as numbers (two's complement in signed mode,
+// the bounds read at the width), each undefined or E bit giving x or E
+const rangeFails: string[] = [];
+{
+  resetDet(279000);
+  const rnd = (m: number) => Math.floor(Math.random() * m);
+  const def = getPart('rangeCheck')!;
+  for (let w = 1; w <= 6; w++)
+    for (const mode of ['signed', 'unsigned'] as const)
+      for (let t = 0; t < 40; t++) {
+        const lo = rnd(200) - 100;
+        const hi = t % 7 === 0 ? lo : rnd(200) - 100;
+        const comp = { ...configureArithPins(createComponentInstance('rangeCheck' as never, 0, 0), { width: w }), state: { arithMode: mode, rangeLo: lo, rangeHi: hi } } as C;
+        const m = 2 ** w;
+        const at = (n: number) => {
+          const p = ((n % m) + m) % m;
+          return mode === 'signed' && p >= m / 2 ? p - m : p;
+        };
+        for (let a = 0; a < m; a++) {
+          const bits: SignalValue[] = Array.from({ length: w }, (_, i) => ((a >> i) & 1) as 0 | 1);
+          const want = at(lo) <= at(a) && at(a) <= at(hi) ? 1 : 0;
+          const out: SignalValue[] = [];
+          def.simulate!(comp, { readBits: () => bits, setBitsOut: (_i: number, b: SignalValue[]) => out.push(...b) } as never);
+          if (out[0] !== want) rangeFails.push(`w${w} ${mode} [${lo}, ${hi}] A=${a}: ${out[0]}, want ${want}`);
+        }
+        for (const bad of ['X', 'Z', 'E'] as const) {
+          const bits: SignalValue[] = Array.from({ length: w }, () => rnd(2) as 0 | 1);
+          bits[rnd(w)] = bad;
+          const out: SignalValue[] = [];
+          def.simulate!(comp, { readBits: () => bits, setBitsOut: (_i: number, b: SignalValue[]) => out.push(...b) } as never);
+          if (out[0] !== (bad === 'E' ? 'E' : 'X')) rangeFails.push(`w${w} ${mode} an ${bad} bit: ${out[0]}`);
+        }
+      }
+}
+
 const ran = total - unsupported.length - loops;
 console.log(
   `${total} circuits: ${ran} on the kernel, ${loops} with a loop of pure parts (fast mode runs unit delay), ${unsupported.length} not supported; ` +
@@ -2405,6 +2834,14 @@ for (const [group, cases] of [['dip', dipCases], ['steady sources', steadyCases]
   const n = unsupported.filter((u) => xinCases.includes(u)).length;
   if (n > 0) {
     console.log(`  xin: ${n} of ${xinCases.length} circuits not supported`);
+    process.exitCode = 1;
+  }
+}
+// Pull resistors and pulled pins run on the kernel: their circuits must all reach it
+{
+  const n = unsupported.filter((u) => pullCases.includes(u)).length;
+  if (n > 0) {
+    console.log(`  pull: ${n} of ${pullCases.length} circuits not supported`);
     process.exitCode = 1;
   }
 }
@@ -2461,6 +2898,16 @@ for (const [group, cases] of [['dip', dipCases], ['steady sources', steadyCases]
   console.log(`  HDL (Verilog, VHDL): ${compactHdl} circuits, ${compactHdlMismatch.length} differ from the full-size parts`);
   for (const m of compactHdlMismatch.slice(0, 10)) console.log(`  COMPACT HDL DIFF ${m}`);
   if (n > 0 || compactMismatch.length > 0 || compactHdlMismatch.length > 0) process.exitCode = 1;
+}
+{
+  console.log(`pure ICs: ${icPureChecks} evaluations, ${icPureFails.length} depend on more than their inputs or their pureDeps`);
+  for (const f of icPureFails.slice(0, 10)) console.log(`  IC PURE ${f}`);
+  if (icPureFails.length > 0 || icPureChecks === 0) process.exitCode = 1;
+}
+{
+  console.log(`range check: ${rangeFails.length} wrong outputs`);
+  for (const f of rangeFails.slice(0, 10)) console.log(`  RANGE ${f}`);
+  if (rangeFails.length > 0) process.exitCode = 1;
 }
 // The arithmetic fast paths: every width takes defined operands and gives what compute gives
 {

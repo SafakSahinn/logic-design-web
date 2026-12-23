@@ -22,6 +22,7 @@
     "test:terminal": "node tests/terminal/run.mjs",
     "test:tilesprite": "node tests/tilesprite/run.mjs",
     "test:media-convert": "node tests/media-convert/run.mjs",
+    "guide:pdf": "node docs/guide/tools/build.mjs",
     "fetch:web-clang": "node scripts/fetch-web-clang.mjs",
     "predeploy": "npm run build && node scripts/fetch-web-clang.mjs --copy-to dist/rv32i-clang",
     "deploy": "gh-pages -d dist"

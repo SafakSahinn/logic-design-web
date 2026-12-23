@@ -23,7 +23,8 @@ import {
   monWindow,
   type MonRun,
 } from '../../src/parts/vgaMonitor/model';
-import { VIDEO_PAGE_SIZE } from '../../src/parts/rgbVideo/model';
+import { VIDEO_PAGE_SIZE, videoShownPages } from '../../src/parts/rgbVideo/model';
+import { FL_BACK, FL_BAR, FL_SIZE, flBarAt } from '../../src/presets/frameLatch';
 import { FONT_8X8, fontRow } from '../../src/parts/vgaText/font';
 import { STYLE_BLOCK, STYLE_SHOWN, TEXT_LAYOUTS, cellOf, TEXT_PALETTE, TEXT_POWER_ON, TEXT_REG, textCell, textEdge, textPixel, type TextRegs } from '../../src/parts/vgaText/model';
 import { gatesTextController } from '../../src/presets/vga';
@@ -195,6 +196,15 @@ for (const id of ['640x480', '320x240', '160x120', '80x60', '40x30', '320x200'])
   check('font: every printable character but space has pixels', Array.from({ length: 94 }, (_, i) => 0x21 + i).every((c) => [0, 1, 2, 3, 4, 5, 6, 7].some((r) => fontRow(c, r) !== 0)));
   check('font: full block', [0, 1, 2, 3, 4, 5, 6, 7].every((r) => fontRow(0x7f, r) === 0xff));
   check('font: mosaic 0x89 (top left + bottom right)', fontRow(0x89, 0) === 0xf0 && fontRow(0x89, 7) === 0x0f);
+  // ISO-8859-9: every code from 0xA1 has pixels, 0xA0 is blank; the Turkish letters
+  const glyph = (c: number) => [0, 1, 2, 3, 4, 5, 6, 7].map((r) => fontRow(c, r));
+  check('font: 0xA0 (no-break space) is blank', glyph(0xa0).every((b) => b === 0));
+  check('font: every code 0xA1-0xFF has pixels', Array.from({ length: 95 }, (_, i) => 0xa1 + i).every((c) => glyph(c).some((b) => b !== 0)));
+  check('font: dotless ı (0xFD) is i without its dot', glyph(0xfd).join() === [0, 0, ...glyph(0x69).slice(2)].join() && fontRow(0x69, 0) !== 0);
+  check('font: İ (0xDD) has a dot over the I', fontRow(0xdd, 0) !== 0 && fontRow(0xdd, 1) === 0 && fontRow(0xdd, 2) !== 0);
+  check('font: ç ş Ç Ş (0xE7 0xFE 0xC7 0xDE) have a cedilla in row 7', [0xe7, 0xfe, 0xc7, 0xde].every((c) => fontRow(c, 7) !== 0));
+  check('font: ç ö ü (0xE7 0xF6 0xFC) are c o u below row 1', [[0xe7, 0x63], [0xf6, 0x6f], [0xfc, 0x75]].every(([a, l]) => glyph(a).slice(2, 7).join() === glyph(l).slice(2, 7).join()));
+  check('font: ğ (0xF0) is g under an accent', glyph(0xf0).slice(2).join() === glyph(0x67).slice(2).join() && fontRow(0xf0, 0) !== 0);
 
   const l = TEXT_LAYOUTS.find((x) => x.id === '20x15')!;
   const cells = new Map<number, number>();
@@ -481,6 +491,52 @@ setKernelRuns(true);
   check('Verilog: the generator counts on the clock edge', /always @\(posedge/.test(v) && /hcount|h_count|hcnt/i.test(v));
   check('Verilog: HS / VS / R / G / B output ports', ['hs', 'vs', 'r', 'g', 'b'].every((k) => new RegExp(`output\\s+(wire\\s+)?(\\[\\d+:0\\]\\s*)?vga_\\w*_${k}\\b`).test(v)));
   check('VHDL: rising_edge and the output ports', /rising_edge/.test(d) && ['hs', 'vs', 'r', 'g', 'b'].every((k) => new RegExp(`vga_\\w*_${k}\\s*:\\s*out`, 'i').test(d)));
+}
+
+// ---- 10. Frame latch examples (src/presets/frameLatch): tearing without the latch, whole frames with it
+
+{
+  // the frames the screen shows, sampled every 61 ticks over 6 frames: a whole frame is frame p's picture in every
+  // row; a torn one is anything else (rows of two frames, the row being painted half old and half new)
+  const rgb111 = (v: number) => ((v & 4 ? 0xff0000 : 0) | (v & 2 ? 0xff00 : 0) | (v & 1 ? 0xff : 0)) >>> 0;
+  const rowFrame = (pages: Record<string, number[]> | undefined, y: number): number => {
+    for (let p = 0; p < 8; p++) {
+      let ok = true;
+      for (let x = 0; x < FL_SIZE && ok; x++) {
+        const i = y * FL_SIZE + x;
+        ok = (pages?.[Math.floor(i / VIDEO_PAGE_SIZE)]?.[i % VIDEO_PAGE_SIZE] ?? 0) === rgb111(flBarAt(x, p) ? FL_BAR : FL_BACK);
+      }
+      if (ok) return p;
+    }
+    return -1;
+  };
+  const watch = (id: string) => {
+    const p = preset(id);
+    check(`${id}: registered`, !!p && p.category === 'music_graphics');
+    check(`${id}: on the kernel`, !!p && kernelSimulate(p.components, p.wires) !== undefined);
+    const rn = runner(p.components, p.wires);
+    const frameTicks = 2 * FL_SIZE * FL_SIZE;
+    let torn = 0;
+    let whole = 0;
+    const seen = new Set<number>();
+    for (let t = 1; t <= 6 * frameTicks; t++) {
+      rn.step();
+      // from the second frame on (the first one is drawn over a black screen)
+      if (t < frameTicks + 8 || t % 61) continue;
+      const scr = rn.hand().components.find((c) => c.id.endsWith('_scr'))!;
+      const rows = Array.from({ length: FL_SIZE }, (_, y) => rowFrame(videoShownPages(scr), y));
+      if (rows[0] !== -1 && rows.every((r) => r === rows[0])) {
+        whole++;
+        seen.add(rows[0]);
+      } else torn++;
+    }
+    return { torn, whole, frames: seen.size };
+  };
+  const off = watch('frame_latch_tearing');
+  check('frame latch off: the screen tears (rows of two frames)', off.torn > 100, JSON.stringify(off));
+  const on = watch('frame_latch_vsync');
+  check('frame latch on: the shown frame never mixes two frames', on.torn === 0 && on.whole > 150, JSON.stringify(on));
+  check('frame latch on: the bar moves (several whole frames shown)', on.frames >= 4, JSON.stringify(on));
 }
 
 for (const r of rates) console.log(`  rate ${r}`);

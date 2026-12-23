@@ -207,6 +207,9 @@ export interface CircuitComponentInstance {
     shiftType?: 'll' | 'lr' | 'ar' | 'rl' | 'rr';
     /** Bit finder: which bit it looks for ('type'); unset = low1 */
     findType?: 'low1' | 'high1' | 'low0' | 'high0';
+    /** Range check: the bounds lo and hi (lo <= A <= hi gives 1), read at the data width in the number type; unset = 0 */
+    rangeLo?: number;
+    rangeHi?: number;
     /** Flip-flops / register: when the clock acts ('trigger'): edges or levels (D, S-R, register); T, J-K, counter and shift register edges only; unset = rising */
     trigger?: 'rising' | 'falling' | 'high' | 'low';
     /** Counter: largest value ('max'), unsigned; unset = all bits 1 */
@@ -398,6 +401,13 @@ export interface CircuitComponentInstance {
     videoCustom?: boolean;
     /** RGB video: the image, 0xRRGGBB per pixel (index y * width + x) in pages of 1024; unset page / pixel = black */
     videoPages?: Record<string, number[]>;
+    /** RGB video: frame latch on (an FR input; unset = off, the screen shows the painted image as it is drawn) */
+    videoFrameLatch?: boolean;
+    /** RGB video with the frame latch, set by the simulator: the image copied at the last rising FR edge (it shares
+     * the pages of videoPages, which are copy on write; null = black). Not saved: unset shows videoPages */
+    videoShown?: Record<string, number[]> | null;
+    /** RGB video with the frame latch: last level seen on FR (only a 0 -> 1 change is an edge) */
+    lastFr?: SignalValue;
     /** RGB video, set by the simulator: the X, Y and data values last read (-1 = undefined), for the cursor */
     videoX?: number;
     videoY?: number;

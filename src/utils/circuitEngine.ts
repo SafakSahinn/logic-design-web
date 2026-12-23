@@ -65,6 +65,7 @@ import { rv32iExpansionDemo } from '../presets/rv32i/expansionDemo';
 import { rv32iUartConsole } from '../presets/rv32i/uartConsole';
 import { rv32iVgaTextConsole } from '../presets/rv32i/vgaTextConsole';
 import { rv32iTileSpriteConsole } from '../presets/rv32i/tileSpriteConsole';
+import { rv32iAllChipsConsole } from '../presets/rv32i/allChipsConsole';
 import { PERIPH_IMAGES } from '../presets/rv32i/periphImages';
 import { withProgramImage } from '../presets/rv32i/programImage';
 import { rv32iBrick } from '../presets/rv32i/brick';
@@ -75,6 +76,7 @@ import { handCopies } from './handedCopies';
 import { configureG3d } from '../parts/graphics3d/model';
 import { g3dDemoProgram } from '../parts/graphics3d/demo';
 import { vgaTestPatternPreset, vgaTextDemoPreset, vgaTextGatesPreset, vgaTimingGatesPreset } from '../presets/vga';
+import { frameLatchPreset } from '../presets/frameLatch';
 import { terminalEchoPreset, terminalHelloPreset, uartGatesEchoPreset, uartGatesRxPreset, uartGatesTxPreset } from '../parts/terminal/demo';
 import { configureTs } from '../parts/tileSprite/model';
 import { tsDemoMemory, tsDemoProgram } from '../parts/tileSprite/demo';
@@ -2651,8 +2653,8 @@ export function createClockRunner(): ClockRunner {
         // only the flags of a run
         const { components: _c, wires: _w, ...flags } = k.run(limit, true);
         return Object.defineProperties(flags, {
-          components: { enumerable: true, get: () => (k.writeBack(), k.components) },
-          wires: { enumerable: true, get: () => (k.writeBack(), k.wires) },
+          components: { enumerable: true, get: () => k.view().components },
+          wires: { enumerable: true, get: () => k.view().wires },
         }) as RunResult;
       }
       const e = current();
@@ -2667,8 +2669,7 @@ export function createClockRunner(): ClockRunner {
       });
     },
     hand() {
-      if (kernel) kernel.writeBack();
-      const e = kernel ?? current();
+      const e = kernel ? kernel.view() : current();
       // The copies share the engine's memory pages: the next run starts a new page owner (restart), so the engine
       // copies a page again before it writes it. A part or wire that did not change is the last hand-out's copy again
       const { components, wires } = handCopies(e.components, e.wires, last);
@@ -3708,6 +3709,8 @@ const RAW_CIRCUIT_PRESETS: RawPreset[] = [
   { id: 'rv32i_uart', category: 'processor', timing: 'fast', ...withProgramImage(rv32iUartConsole(), PERIPH_IMAGES.serial) },
   { id: 'rv32i_vga_text', category: 'processor', timing: 'fast', ...withProgramImage(rv32iVgaTextConsole(), PERIPH_IMAGES.vgaText) },
   { id: 'rv32i_tilesprite', category: 'processor', timing: 'fast', ...withProgramImage(rv32iTileSpriteConsole(), PERIPH_IMAGES.tileSprite) },
+  // All three on the game console at once (their slots are apart)
+  { id: 'rv32i_all_chips', category: 'processor', timing: 'fast', ...withProgramImage(rv32iAllChipsConsole(), PERIPH_IMAGES.allChips) },
   // The Brick Game device, built in six steps (a classic monochrome handheld: 10 x 20 dot field, digits, buttons)
   ...Array.from({ length: BRICK_STEPS }, (_, i) => ({ id: brickPresetId(i + 1), category: 'processor' as const, timing: 'fast' as const, ...rv32iBrick(i + 1, undefined, undefined, BRICK_IMAGES[i]) })),
   // The own-ISA sample processor (v2.0 step B): LDS-16, a 16-bit CPU that is not RISC-V
@@ -3723,6 +3726,9 @@ const RAW_CIRCUIT_PRESETS: RawPreset[] = [
   { id: 'vga_text_demo', category: 'music_graphics', timing: 'fast', ...vgaTextDemoPreset() },
   { id: 'vga_timing_gates', category: 'music_graphics', timing: 'fast', ...vgaTimingGatesPreset() },
   { id: 'vga_text_gates', category: 'music_graphics', timing: 'fast', ...vgaTextGatesPreset() },
+  // Tearing on the RGB Video and its fix with the frame latch (FR from an end-of-frame signal), presets/frameLatch
+  { id: 'frame_latch_tearing', category: 'music_graphics', timing: 'fast', ...frameLatchPreset(false) },
+  { id: 'frame_latch_vsync', category: 'music_graphics', timing: 'fast', ...frameLatchPreset(true) },
   // UART and Terminal (serial monitor), and a UART built from standard parts in three steps
   { id: 'terminal_uart_hello', category: 'music_graphics', ...terminalHelloPreset() },
   { id: 'terminal_uart_echo', category: 'music_graphics', ...terminalEchoPreset() },
