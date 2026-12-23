@@ -170,7 +170,7 @@ import {
   TTL_CHIPS, TTL_GROUPS, formatEng, parseEng, setTtlRunning, ttlChipOf, ttlGroupTitle, ttlNextDeadline, ttlNow,
 } from '../parts';
 import { generateVerilogTestbench, generateVhdlTestbench } from '../utils/hdlTestbench';
-import { CLOCK_BUTTON_RATES, CLOCK_LIST_RATES, CLOCK_RATES, SOUND_MAX_HZ, formatHz, roughHz } from '../parts/clock/model';
+import { CLOCK_BUTTON_RATES, CLOCK_RATES, SOUND_MAX_HZ, formatHz, roughHz } from '../parts/clock/model';
 import {
   getAllSubcircuits,
   deleteCustomSubcircuit,
@@ -276,7 +276,7 @@ import { MEDIA_CONVERT_NAMESPACE } from '../mediaConvert';
 import { TerminalWindows, openTerminalFor, openTerminalWindow as openSerialTerminalWindow, TERMINAL_NAMESPACE } from '../terminal';
 import { MediaConvertDialog } from '../mediaConvert/ui/MediaConvertDialog';
 import { PREFERENCES_NAMESPACE, usePreference } from '../preferences';
-import { SimWorkerSession, simWorkerAvailable } from '../simWorker/client';
+import { SimWorkerSession, noteInputRun, simWorkerAvailable } from '../simWorker/client';
 import { PreferencesDialog } from '../preferences/ui/PreferencesDialog';
 import type { IsaModel } from '../isa';
 import { findRv32iTemplate, isRv32iReset, rv32iImageFromElf, withLoadedPagesRestored, withRv32iImage, type Rv32iImageResult } from '../rv32iProgram/load';
@@ -285,6 +285,7 @@ import { DebuggerWindow as Rv32iDebuggerWindow } from '../rv32iDebug/ui/Debugger
 import { DebugRoleBadge, DebugRoleItems, DebugRoleMenu } from '../rv32iDebug/ui/RoleMenu';
 import { DesktopLeftToolbox, type DesktopToolboxActions } from './DesktopLeftToolbox';
 import { DesktopRibbon, type DesktopRibbonActions } from './DesktopRibbon';
+import { ClockRateSelect } from './ClockRateSelect';
 import { ClockBudget } from './clockBudget';
 import {
   runCircuitTestbench,
@@ -620,6 +621,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   const [isRunning, setIsRunning] = useState<boolean>(true);
   // The global clock rate travels with the project (file and autosave) since 1.1.2
   const [clockHz, setClockHz] = useState<number>(DEFAULT_CLOCK_HZ);
+  // Counts the Simulation menu's "Custom…" picks: each one opens the toolbar's custom rate field
+  const [clockCustomRequest, setClockCustomRequest] = useState(0);
   // The C / C++ program of the RV32I template (v2.0 C-3c): saved with the project (file and autosave); null = none
   const [rv32iProgram, setRv32iProgram] = useState<Rv32iProgram | null>(null);
   // The own-processor project (v2.0 B): ISA description, sources and target memories, saved in the circuit file
@@ -930,6 +933,13 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
     const sim = runSimRecorded(comps, ws);
     noteFastFallback(sim.fastFallback);
     noteFastOnEngine(sim.onEngine);
+    return sim;
+  };
+  // An input the user worked (a click, a key): its run is noted for the simulation worker, which then takes the edit
+  // into its running circuit as an input (simWorker/client.ts noteInputRun)
+  const runInputSim = (prev: CircuitComponentInstance[], comps: CircuitComponentInstance[], ws: CircuitWire[]) => {
+    const sim = runSim(comps, ws);
+    noteInputRun({ components: prev, wires: ws }, { components: sim.components, wires: sim.wires });
     return sim;
   };
   const runSimRecorded = (comps: CircuitComponentInstance[], ws: CircuitWire[]) => {
@@ -1965,7 +1975,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         const pokeBit = c.id === compId ? getPart(c.type)?.pokeBit : undefined;
         return pokeBit ? pokeBit(c, bit) : c;
       });
-      const sim = runSim(updated, wires);
+      const sim = runInputSim(prev, updated, wires);
       // The sound follows the bit the part drives now (0 → 1 is "on", 1 → Z or 0 "off")
       const out = sim.components.find((c) => c.id === compId)?.outputs[0];
       playSwitchSound((out?.bits?.[bit] ?? out?.value) === 1);
@@ -2101,7 +2111,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       if (!def?.poke && !def?.tick?.pokeTicksAll) return prev;
       const poke = def.poke;
       const next = poke ? prev.map((c) => (c.id === compId ? poke(c) : c)) : tickClocks(prev);
-      const sim = runSim(next, wires);
+      const sim = runInputSim(prev, next, wires);
       // A control part sounds like a switch: "on" when its output is 1 now (a switch going to Z is "off")
       if (def.clickControl) playSwitchSound(sim.components.find((c) => c.id === compId)?.outputs[0]?.value === 1);
       setWires(sim.wires);
@@ -2128,7 +2138,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         return c;
       });
       playSwitchSound(toggledTo);
-      const sim = runSim(updated, wires);
+      const sim = runInputSim(prev, updated, wires);
       setWires(sim.wires);
       return sim.components;
     });
@@ -2145,7 +2155,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         return next;
       });
       if (!changed) return prev;
-      const sim = runSim(updated, wires);
+      const sim = runInputSim(prev, updated, wires);
       setWires(sim.wires);
       return sim.components;
     });
@@ -2264,7 +2274,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       });
       if (!changed) return prev;
       // The RV32I template's RESET puts a loaded program back (C-4b)
-      const sim = runSim(isDown && currentComp && (isRv32iReset(currentComp) || (ownIsaProject && isOwnReset(currentComp, ownIsaProject))) ? [...withLoadedPagesRestored(updated)] : updated, wires);
+      const sim = runInputSim(prev, isDown && currentComp && (isRv32iReset(currentComp) || (ownIsaProject && isOwnReset(currentComp, ownIsaProject))) ? [...withLoadedPagesRestored(updated)] : updated, wires);
       setWires(sim.wires);
       return sim.components;
     });
@@ -2384,7 +2394,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         }
         return c;
       });
-      const sim = runSim(updated, wires);
+      const sim = runInputSim(prev, updated, wires);
       setWires(sim.wires);
       return sim.components;
     });
@@ -5193,7 +5203,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
           return next;
         });
         if (!released) return prev;
-        const sim = runSim(updated, wires);
+        const sim = runInputSim(prev, updated, wires);
         setWires(sim.wires);
         return sim.components;
       });
@@ -5498,6 +5508,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               return (
                 <g
                   key={comp.id}
+                  data-comp-id={comp.id}
+                  data-comp-type={comp.type}
                   transform={`translate(${comp.x}, ${comp.y})`}
                   onMouseDown={(e) => {
                     if (e.button === 2) {
@@ -6181,6 +6193,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
           {/* Simülasyon (Simulation) Menu */}
           <div className="relative">
             <button
+              data-desktop-menu="sim"
               onClick={() => setActiveDesktopMenu(activeDesktopMenu === 'sim' ? null : 'sim')}
               className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
                 activeDesktopMenu === 'sim'
@@ -6278,6 +6291,23 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                     {clockHz === hz && <Check className="w-3.5 h-3.5 text-blue-600" />}
                   </button>
                 ))}
+                {/* A rate off the list (a preset's own or a typed one) shows checked; "Custom…" opens the toolbar field */}
+                {!CLOCK_RATES.includes(clockHz) && (
+                  <div data-menu-clock-hz={clockHz} className="w-full px-3 py-1 flex items-center justify-between text-blue-600 font-bold bg-blue-50/50">
+                    <span>{formatHz(clockHz)}</span>
+                    <Check className="w-3.5 h-3.5 text-blue-600" />
+                  </div>
+                )}
+                <button
+                  data-menu-clock-custom
+                  onClick={() => {
+                    setActiveDesktopMenu(null);
+                    setClockCustomRequest((n) => n + 1);
+                  }}
+                  className={`w-full text-left px-3 py-1 cursor-pointer transition-colors ${isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-100 text-slate-700'}`}
+                >
+                  {tc('toolbar.clockCustom')}
+                </button>
                 <div
                   data-menu-sound-note
                   className={`px-3 pt-1 pb-0.5 text-[10px] leading-snug ${soundRateMutedShown ? 'text-amber-600 font-semibold' : 'text-slate-400'}`}
@@ -6692,6 +6722,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       lang={i18n.language}
       isRunning={isRunning}
       clockHz={clockHz}
+      clockCustomRequest={clockCustomRequest}
       canUndo={historyStack.length > 0}
       canRedo={redoStack.length > 0}
       showWaveform={showWaveform}
@@ -6759,7 +6790,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
 
           {/* Speed */}
           <span>
-            {tc('status.clock')} <strong className={isDark ? 'text-slate-200' : 'text-slate-800'}>{formatHz(clockHz)}</strong>
+            {tc('status.clock')} <strong data-status-clock-hz={clockHz} className={isDark ? 'text-slate-200' : 'text-slate-800'}>{formatHz(clockHz)}</strong>
             {clockLagNote && (
               <span data-status-clock-lag title={clockLagNote.tip} className="ml-1.5 text-amber-600 cursor-help">
                 {clockLagNote.text}
@@ -7358,26 +7389,23 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                   {formatHz(hz, true)}
                 </button>
               ))}
-              <select
-                data-web-clock-more
-                value={CLOCK_LIST_RATES.includes(clockHz) ? String(clockHz) : ''}
-                onChange={(e) => e.target.value && setClockHz(Number(e.target.value))}
-                title={tc('toolbar.clockMoreTip')}
-                className={`px-1.5 py-1 rounded-lg text-[11px] font-mono font-bold cursor-pointer outline-none focus:outline-none focus:ring-0 border-0 ${
-                  CLOCK_LIST_RATES.includes(clockHz)
-                    ? cadTheme === 'dark'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-white text-blue-700 shadow-xs'
-                    : cadTheme === 'dark'
-                    ? 'bg-transparent text-slate-400 hover:text-slate-100'
-                    : 'bg-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <option value="" disabled>{tc('toolbar.clockMore')}</option>
-                {CLOCK_LIST_RATES.map((hz) => (
-                  <option key={hz} value={String(hz)}>{formatHz(hz)}</option>
-                ))}
-              </select>
+              <ClockRateSelect
+                clockHz={clockHz}
+                setClockHz={setClockHz}
+                dataName="data-web-clock-more"
+                editRequest={clockCustomRequest}
+                classFor={(active) =>
+                  `px-1.5 py-1 rounded-lg text-[11px] font-mono font-bold cursor-pointer outline-none focus:outline-none focus:ring-0 border-0 ${
+                    active
+                      ? cadTheme === 'dark'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-white text-blue-700 shadow-xs'
+                      : cadTheme === 'dark'
+                      ? 'bg-transparent text-slate-400 hover:text-slate-100'
+                      : 'bg-transparent text-slate-500 hover:text-slate-800'
+                  }`
+                }
+              />
             </div>
 
             {/* Timing mode and delay noise (Aşama 7g-3), saved with the project */}
@@ -8188,6 +8216,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               return (
                 <div
                   key={sheet.id}
+                  data-sheet-tab={sheet.id}
                   onClick={() => !isEditing && handleSwitchSheet(sheet.id)}
                   className={`group flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all border ${
                     isActive
@@ -8287,6 +8316,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
 
             {/* Add New Sheet Button */}
             <button
+              data-sheet-add
               onClick={handleAddSheet}
               className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-dashed transition-all cursor-pointer shadow-2xs ${
                 cadTheme === 'dark'
