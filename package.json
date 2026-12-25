@@ -26,7 +26,13 @@
     "guide:pdf": "node docs/guide/tools/build.mjs",
     "fetch:web-clang": "node scripts/fetch-web-clang.mjs",
     "predeploy": "npm run build && node scripts/fetch-web-clang.mjs --copy-to dist/rv32i-clang",
-    "deploy": "gh-pages -d dist"
+    "deploy": "gh-pages -d dist",
+    "test:core-diff": "node tests/core-diff/run.mjs",
+    "test:v3-gates": "node tests/v3-gate-level/run.mjs --library",
+    "test:clock-custom-unit": "node tests/clock-custom/unit.mjs",
+    "test:move-nets": "node tests/move-nets/run.mjs",
+    "test:ic-contents": "node tests/ic-contents/unit.mjs",
+    "test:keyboard-rebase": "node tests/keyboard-rebase/run.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

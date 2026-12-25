@@ -32,6 +32,8 @@ export type ToWorker =
       phases: Record<string, number>;
       /** The bytes typed into terminals and UARTs (terminal/inbox.ts), which the parts read on their clock edges */
       inbox: InboxLog[];
+      /** The last run's final snapshot had not reached the page: its ICs' insides may lag (innerSync.ts) */
+      afterFinal?: boolean;
     }
   /** The inbox again, after a byte was typed */
   | { type: 'inbox'; logs: InboxLog[] }
@@ -44,9 +46,15 @@ export type ToWorker =
       full?: CircuitLists;
       /** The delta is an input the user worked and the page's run of it on the base (an IC's inner changes are that run's) */
       input?: boolean;
+      /** The parts the input itself changed (the other parts' state changes are the page's run of it) */
+      acted?: string[];
+      /** Of the acted parts, their inputKeys (PartDefinition) as the input left them, by part id: set as they are */
+      inputSet?: Record<string, Record<string, unknown>>;
       /** The IC definitions again, when the page's library changed since the last post (an IC made or edited) */
       subcircuits?: CustomSubcircuit[];
     }
+  /** The run stops on the list the page shows (this base): the worker posts every IC's inside on it (final) */
+  | { type: 'final'; epoch: number; seq: number }
   /** The page shows this snapshot: the next one may come */
   | { type: 'ack'; epoch: number; seq: number }
   /** The page is hidden (no catch-up of the pause) or shown again */
@@ -61,7 +69,15 @@ export type FromWorker =
       seq: number;
       /** Clock steps from the start to this snapshot along its line of bases (tests, measurements) */
       steps: number;
+      /** Clock steps the worker ran since the start, edits that went back to an older base included (measurements) */
+      ran?: number;
       delta: ListDelta;
+      /**
+       * Simulated time since each rate's last tick (ms) as of this snapshot, as the start's phases: the page keeps
+       * those of the snapshot it shows, so a run it goes on with itself (stopped and started again, the worker turned
+       * off) begins where the shown circuit is
+       */
+      phases: Record<string, number>;
       /** The real-speed note: unset when it did not change since the last snapshot, null when no rate lags */
       lag?: ClockLagEntry[] | null;
       /** Fast mode ran in unit delay (a loop of pure parts), when that changed */
@@ -70,7 +86,11 @@ export type FromWorker =
       edits?: [number, number];
       /** Why the last full edit was not taken as an input */
       fullWhy?: string;
+      /** Every IC's inside is of the snapshot's time (innerSync.ts): its lists are whole */
+      full?: boolean;
     }
+  /** The kernel's lists as they are when the run stops, every IC's inside with them, from the base the page named */
+  | { type: 'final'; epoch: number; seq: number; steps: number; delta: ListDelta }
   /** The worker does not run this circuit (not on the compiled kernel): the page runs it itself */
   | { type: 'refused'; epoch: number; reason: string }
   | { type: 'error'; epoch: number; message: string };
@@ -81,3 +101,13 @@ export const LAG_SHOW = 0.8;
 export const LAG_HIDE = 0.9;
 export const LAG_MIN_TICKS = 20;
 
+
+/**
+ * A snapshot's clock phases `elapsed` ms after it was posted: the time goes on for every rate, to at most its half
+ * period (a tick the worker ran after the snapshot is not in the circuit shown: it comes first in the next run)
+ */
+export function phasesAfter(phases: Record<string, number>, elapsed: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const hz in phases) out[hz] = Math.min(500 / Number(hz), phases[hz] + Math.max(0, elapsed));
+  return out;
+}

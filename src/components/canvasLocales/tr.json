@@ -57,6 +57,7 @@
   },
   "toast": {
     "statsCopied": "Devre istatistik raporu panoya kopyalandı",
+    "moveWouldJoinNets": "Parça oraya taşınmadı: bir bacağı başka bir hatla kısa devre yapacaktı (teli çevresinden dolaştırılamadı)",
     "restoredDropped": "Önceki çalışma oturumunuz geri yüklendi ({{droppedParts}} tanınmayan bileşen atlandı: eski sürümün sabit 4 bitlik parçaları ve 16x16 RGB matrisi artık yok, yerine ayarlanabilir parçaları ve RGB Video'yu kullanın{{memSuffix}}).",
     "restoredNote": "Önceki çalışma oturumunuz geri yüklendi ({{memNote}}).",
     "restored": "Önceki çalışma oturumunuz otomatik olarak geri yüklendi.",
@@ -107,8 +108,10 @@
     "gpuLoaded": "RGB Video Ekranı Yüklendi! Hız: {{targetHz}} Hz (Çiziyor 🎨)",
     "tileSpriteLoaded": "Karo ve Nesne Grafik İşlemcisi Yüklendi! Hız: {{targetHz}} Hz (kayan bir deniz kıyısı)",
     "graphics3dLoaded": "3D Grafik Çipi Yüklendi! Hız: {{targetHz}} Hz (Şekiller dönüyor 🧊)",
-    "vgaLoaded": "VGA devresi hızlı modda yüklendi: {{targetHz}} Hz piksel saati; monitör iki kareden sonra kilitlenir 🖥️",
+    "vgaLoaded": "VGA devresi hızlı modda yüklendi: {{targetHz}} Hz piksel saati; resim ilk kareden itibaren belirir, monitör ikinci karede kilitlenir 🖥️",
     "musicLoaded": "Müzik Kiti Yüklendi! Tempo: {{targetHz}} Hz (Çalıyor 🎵)",
+    "exampleRunning": "Örnek yüklendi ve çalışıyor: {{targetHz}} Hz saat",
+    "exampleLoaded": "Örnek yüklendi: anahtarlarını kullanın",
     "oscillation": "Salınım tespit edildi: devre oturmuyor, simülasyon durduruldu."
   },
   "subcircuit": {
@@ -352,7 +355,8 @@
     "filterSequential": "Ardışıl & Bellek (RAM)",
     "filterBus": "Veri Yolu & Gösterge",
     "presetSearch": "Şablon ara... (Örn: RAM, toplayıcı, sayaç)",
-    "filterProcessor": "İşlemciler"
+    "filterProcessor": "İşlemciler",
+    "filterGateLevel": "v3 kapı düzeyi (önizleme)"
   },
   "webbar": {
     "tableShort": "Tablo",
@@ -591,7 +595,8 @@
     "wires": "{{wires}} tel",
     "load": "Tuvale Yükle",
     "footer": "Bir şablon yüklendiğinde mevcut çalışma geçmişe kaydedilir (Ctrl+Z ile geri alınabilir).",
-    "catProcessor": "İşlemci"
+    "catProcessor": "İşlemci",
+    "catGateLevel": "v3 (kapı düzeyi, önizleme)"
   },
   "kmap": {
     "title": "Karnaugh Haritası (K-Map) Çözücü",

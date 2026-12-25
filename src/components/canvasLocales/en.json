@@ -57,6 +57,7 @@
   },
   "toast": {
     "statsCopied": "Circuit statistics report copied to the clipboard",
+    "moveWouldJoinNets": "The part was not moved there: one of its pins would short to another net (its wire could not be routed around it)",
     "restoredDropped": "Your previous session was restored ({{droppedParts}} unknown parts skipped: the old version's fixed 4-bit parts and the 16x16 RGB matrix are gone, use the adjustable parts and RGB Video instead{{memSuffix}}).",
     "restoredNote": "Your previous session was restored ({{memNote}}).",
     "restored": "Your previous session was restored automatically.",
@@ -107,8 +108,10 @@
     "gpuLoaded": "RGB Video display loaded! Speed: {{targetHz}} Hz (drawing 🎨)",
     "tileSpriteLoaded": "Tile & sprite graphics processor loaded! Speed: {{targetHz}} Hz (a scrolling seaside)",
     "graphics3dLoaded": "3D graphics chip loaded! Speed: {{targetHz}} Hz (rotating shapes 🧊)",
-    "vgaLoaded": "VGA circuit loaded in fast mode: {{targetHz}} Hz pixel clock; the monitor locks after two frames 🖥️",
+    "vgaLoaded": "VGA circuit loaded in fast mode: {{targetHz}} Hz pixel clock; the picture builds up from the first frame on, the monitor locks in the second 🖥️",
     "musicLoaded": "Music kit loaded! Tempo: {{targetHz}} Hz (playing 🎵)",
+    "exampleRunning": "Example loaded and running: {{targetHz}} Hz clock",
+    "exampleLoaded": "Example loaded: work its switches",
     "oscillation": "Oscillation detected: the circuit does not settle, simulation stopped."
   },
   "subcircuit": {
@@ -352,7 +355,8 @@
     "filterSequential": "Sequential & Memory (RAM)",
     "filterBus": "Buses & Displays",
     "presetSearch": "Search presets... (e.g. RAM, adder, counter)",
-    "filterProcessor": "Processors"
+    "filterProcessor": "Processors",
+    "filterGateLevel": "v3 gate level (preview)"
   },
   "webbar": {
     "tableShort": "Table",
@@ -591,7 +595,8 @@
     "wires": "{{wires}} wires",
     "load": "Load onto Canvas",
     "footer": "Loading a preset saves the current work to the history (Ctrl+Z brings it back).",
-    "catProcessor": "Processor"
+    "catProcessor": "Processor",
+    "catGateLevel": "v3 (gate level, preview)"
   },
   "kmap": {
     "title": "Karnaugh Map (K-Map) Solver",

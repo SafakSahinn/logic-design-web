@@ -12,6 +12,7 @@ import { rv32imAssembler } from '../../src/soc/rv32im/assembler';
 import { rv32iTemplate } from '../../src/presets/rv32i/template';
 import { partCounts } from './gateUnits';
 import { repairWires } from '../../src/utils/wiringEngine';
+import { kernelGateFast } from '../../src/kernel/gateFast';
 
 const u = rv32iUnits();
 if (process.env.V3_ROUTE === '1') route();
@@ -93,7 +94,20 @@ loop:
   // the hand-out the app does after a batch, timed apart
   const h0 = process.hrtime.bigint();
   const end = rn.hand().components;
-  const handMs = Number(process.hrtime.bigint() - h0) / 1e6;
+  let handMs = Number(process.hrtime.bigint() - h0) / 1e6;
+  // V3_HANDS=n: n batches of 25 cycles, each handed out as the canvas does; the median hand-out
+  const nh = Number(process.env.V3_HANDS ?? 0);
+  if (nh > 0) {
+    const ts: number[] = [];
+    for (let i = 0; i < nh; i++) {
+      step(25);
+      const t1 = process.hrtime.bigint();
+      rn.hand();
+      ts.push(Number(process.hrtime.bigint() - t1) / 1e6);
+    }
+    ts.sort((a, b) => a - b);
+    handMs = ts[Math.floor(ts.length / 2)];
+  }
   setKernelRuns(false);
   const pcu = end.find((c) => c.id === 'rv_pcu');
   const pc = (pcu?.outputs[0].bits ?? []).reduce<number>((v, b, i) => v + (b === 1 ? 2 ** i : 0), 0);
@@ -102,6 +116,7 @@ loop:
   console.log(
     JSON.stringify({
       gates: gates.join(',') || 'rtl',
+      gateFast: kernelGateFast(),
       cycles,
       ms: Math.round(ms),
       rate: Math.round((cycles / ms) * 1000),

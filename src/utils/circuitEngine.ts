@@ -71,6 +71,7 @@ import { withProgramImage } from '../presets/rv32i/programImage';
 import { rv32iBrick } from '../presets/rv32i/brick';
 import { BRICK_IMAGES } from '../presets/rv32i/brickImages';
 import { rv32iColorBlocks } from '../presets/rv32i/colorBlocks';
+import { gateAluBench, gateLibraryCatalog, RV32I_GATE_GAME_PRESET_ID, RV32I_GATE_TEMPLATE_PRESET_ID, rv32iGateGamePreset, rv32iGateTemplate } from '../presets/rv32i/gateTemplate';
 import { COLOR_BLOCKS_PRESET_ID } from '../presets/rv32i/memoryMap';
 import { COLOR_BLOCKS_IMAGE } from '../presets/rv32i/colorBlocksImage';
 import { BRICK_STEPS, brickPresetId } from '../presets/rv32i/brickMap';
@@ -2583,7 +2584,8 @@ export interface ClockRunner {
    * part, the state keys it changes, each with the value it had where the change was made (`was`) and the one it takes
    * (`to`, undefined: the key goes). All or nothing: false (nothing set) when the runner is not on the kernel, a part is
    * not at its top level or a key no longer holds its `was` (the run changed it since); the caller then starts afresh
-   * from its lists. A run should follow, so the rest of the circuit takes the new states
+   * from its lists. A key marked `force` takes its value whatever the run made of it (an input sets it each time it acts).
+   * A run should follow, so the rest of the circuit takes the new states
    */
   setStates(changes: StateChange[]): boolean;
 }
@@ -2591,7 +2593,12 @@ export interface ClockRunner {
 /** A part's state keys set from outside (ClockRunner.setStates) */
 export interface StateChange {
   id: string;
-  keys: { key: string; was: unknown; to: unknown }[];
+  keys: { key: string; was: unknown; to: unknown; force?: boolean }[];
+  /**
+   * When a key no longer holds its `was`: the change made again on the part's state as the run left it
+   * (PartDefinition.rebaseInput), the keys to set; null (or no rebase) sets nothing
+   */
+  rebase?: (now: Record<string, unknown>) => Record<string, unknown> | null;
 }
 
 const isPlainValue = (v: unknown): v is Record<string, unknown> =>
@@ -2732,16 +2739,24 @@ export function createClockRunner(): ClockRunner {
       const k = kernel;
       if (!k) return false;
       const at: number[] = [];
+      const keysOf: StateChange['keys'][] = [];
       for (const ch of changes) {
         const ci = k.partIndex(ch.id);
         if (ci < 0) return false;
         const now = k.partState(ci) as Record<string, unknown>;
-        for (const { key, was } of ch.keys) if (!sameValue(now[key], was)) return false;
+        let keys = ch.keys;
+        if (keys.some(({ key, was, force }) => !force && !sameValue(now[key], was))) {
+          // The run changed a key since: the part makes the change again on what the kernel holds, else nothing is set
+          const re = ch.rebase?.(now);
+          if (!re) return false;
+          keys = [...keys.filter((x) => x.force && !(x.key in re)), ...Object.entries(re).map(([key, to]) => ({ key, was: now[key], to }))];
+        }
+        keysOf.push(keys);
         at.push(ci);
       }
-      changes.forEach((ch, n) => {
+      changes.forEach((_ch, n) => {
         const state = { ...(k.components[at[n]].state as Record<string, unknown>) };
-        for (const { key, to } of ch.keys) {
+        for (const { key, to } of keysOf[n]) {
           if (to === undefined) delete state[key];
           else state[key] = to;
         }
@@ -3557,9 +3572,10 @@ function busAluPreset(): RawPreset {
 }
 
 /**
- * Standard Circuit Presets from "Sıfırdan İşlemciye"
+ * Standard Circuit Presets from "Sıfırdan İşlemciye" (exported for the router benchmark, tests/router-bench, which
+ * routes the presets' wires as written)
  */
-const rawCircuitPresets = (): RawPreset[] => [
+export const rawCircuitPresets = (): RawPreset[] => [
   {
     id: 'half_adder',
     category: 'arithmetic',
@@ -3778,6 +3794,12 @@ const rawCircuitPresets = (): RawPreset[] => [
   ...Array.from({ length: BRICK_STEPS }, (_, i) => ({ id: brickPresetId(i + 1), category: 'processor' as const, timing: 'fast' as const, ...rv32iBrick(i + 1, undefined, undefined, BRICK_IMAGES[i]) })),
   // A colour falling-blocks game on the tile and sprite chip of the game console, at its own 5 kHz clock
   { id: COLOR_BLOCKS_PRESET_ID, category: 'processor', timing: 'fast', ...rv32iColorBlocks(COLOR_BLOCKS_IMAGE) },
+  // v3 preview: the template and the game console with every unit IC at gate level, the gate-level ALU alone, the gate
+  // library
+  { id: RV32I_GATE_TEMPLATE_PRESET_ID, category: 'gate_level', timing: 'fast', ...rv32iGateTemplate() },
+  { id: RV32I_GATE_GAME_PRESET_ID, category: 'gate_level', timing: 'fast', ...rv32iGateGamePreset() },
+  { id: 'gate_alu_bench', category: 'gate_level', timing: 'fast', ...gateAluBench() },
+  { id: 'gate_library', category: 'gate_level', ...gateLibraryCatalog() },
   // The own-ISA sample processor (v2.0 step B): LDS-16, a 16-bit CPU that is not RISC-V
   { id: 'own_isa_cpu', category: 'processor', ...lds16Preset() },
   chiptuneMusicBoxPreset(),

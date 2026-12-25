@@ -8,7 +8,7 @@
 // Everything a hook needs from them is handed in through its context object. Only `import type` of the
 // shared types is allowed. This keeps the app depending on the registry and never the other way.
 import type { ComponentType, MouseEvent, ReactNode } from 'react';
-import i18n, { registerNamespace, SUPPORTED_LANGUAGES } from '../i18n';
+import i18n, { registerNamespace, SUPPORTED_LANGUAGES, textGeneration } from '../i18n';
 import type { CircuitComponentInstance, CircuitPin, CircuitWire, ComponentCategory, ComponentMetadata, PinDefinition } from '../types/circuit';
 import type { SignalValue } from '../types/logic';
 import type { BoardIoKind } from '../fpga/board/model';
@@ -358,6 +358,22 @@ export interface PartAttribute {
   editor?: ComponentType<PartEditorProps>;
   /** The label sits above the value, which takes the panel's full width (a tall editor), instead of beside it */
   stacked?: boolean;
+  /** 'select' rows: a last "Custom…" entry that turns the list into a text field for a value the list does not hold */
+  custom?: PartAttrCustom;
+}
+
+/**
+ * The "Custom…" entry of a 'select' row. Its texts come from "attributes.<key>.custom.label" (the entry),
+ * ".placeholder", ".title" (the field's tooltip) and ".invalid" (the tooltip after a text that does not read) of the
+ * part's namespace, filled with `params()`. List the current value among the options so it shows selected.
+ */
+export interface PartAttrCustom {
+  /** The value a typed text stands for, or null when it does not read */
+  parse(text: string): PartAttrValue | null;
+  /** The text the field opens with for the current value ('' for none) */
+  format(value: PartAttrValue): string;
+  /** Values filled into the texts, e.g. a range */
+  params?(): Record<string, unknown>;
 }
 
 export type HdlLang = 'verilog' | 'vhdl';
@@ -842,6 +858,19 @@ export interface PartDefinition {
    */
   clickControl?: boolean;
   /**
+   * State keys the part's own run changes back that an input sets each time it acts (an ASCII keyboard's strobe,
+   * cleared by CLR): with the simulation worker running the clock, an input sets them on the running kernel as the
+   * input left them, also when the page's copy still held that value (simWorker/client.ts noteInputRun)
+   */
+  inputKeys?: readonly string[];
+  /**
+   * An input's change of the part's state (`was` -> `to`, on the page's copy) made again on the state the running
+   * kernel holds `now`, which the part's own run changed since (a keyboard buffer the circuit read from): the state keys
+   * to set, or null when the change cannot go on that state (the caller then starts afresh from its lists). Without it,
+   * such an input makes the simulation worker recompile the circuit (ClockRunner.setStates)
+   */
+  rebaseInput?(was: Record<string, unknown>, to: Record<string, unknown>, now: Record<string, unknown>): Record<string, unknown> | null;
+  /**
    * Puts the part's run state back to power-on when the circuit is reset (test vectors). `comp` is already a
    * copy of the part with its own state object: assign to comp.state fields.
    */
@@ -953,11 +982,14 @@ export function copyParts(copies: readonly CircuitComponentInstance[], others: r
   return out.map((c) => parts.get(c.type)?.relink?.(c, ctx.renamed) ?? c);
 }
 
+let syncers: PartDefinition[] | null = null;
+
 /** Runs the syncRun() hook of every registered part that has one, with that type's parts of the circuit */
 export function syncPartsForRun(components: readonly CircuitComponentInstance[]): void {
+  // the parts with a hook, in registration order (made again after a registration)
+  syncers ??= [...parts.values()].filter((def) => def.syncRun);
   let byType: Map<string, CircuitComponentInstance[]> | null = null;
-  for (const def of parts.values()) {
-    if (!def.syncRun) continue;
+  for (const def of syncers) {
     if (!byType) {
       byType = new Map();
       for (const c of components) {
@@ -966,7 +998,7 @@ export function syncPartsForRun(components: readonly CircuitComponentInstance[])
         else byType.set(c.type, [c]);
       }
     }
-    def.syncRun(byType.get(def.id) ?? []);
+    def.syncRun!(byType.get(def.id) ?? []);
   }
 }
 
@@ -978,6 +1010,7 @@ export function partNamespace(id: PartId): string {
 export function registerPart(def: PartDefinition): void {
   if (parts.has(def.id)) throw new Error(`Part "${def.id}" is registered twice`);
   parts.set(def.id, def);
+  syncers = null;
 }
 
 export function getPart(type: string): PartDefinition | undefined {
@@ -1025,9 +1058,25 @@ export function partToolboxName(type: string): { label: string; badge?: string }
   return def && { label: partTextOptional(def.id, 'meta.toolbox') ?? partName(def.id), badge: partTextOptional(def.id, 'meta.badge') };
 }
 
+// Part names by id for one UI language and set of texts: the SoC parts name themselves on every run (their bus
+// traces and memory maps show the names), so a clock edge would otherwise go through i18next several times
+const names = new Map<string, string>();
+let namesLanguage: string | undefined;
+let namesGeneration = -1;
+
 /** Display name of a part in the current UI language */
 export function partName(id: PartId): string {
-  return partText(id, 'meta.name');
+  if (i18n.language !== namesLanguage || textGeneration() !== namesGeneration) {
+    names.clear();
+    namesLanguage = i18n.language;
+    namesGeneration = textGeneration();
+  }
+  let name = names.get(id);
+  if (name === undefined) {
+    name = partText(id, 'meta.name');
+    names.set(id, name);
+  }
+  return name;
 }
 
 /** Display names of a part in every UI language (e.g. to tell a default label from one the user gave) */
@@ -1036,14 +1085,14 @@ export function partNamesAll(id: PartId): string[] {
 }
 
 /** Text of a part's i18n key in the current UI language */
-export function partText(id: PartId, key: string): string {
-  return i18n.t(`${partNamespace(id)}:${key}`);
+export function partText(id: PartId, key: string, params: Record<string, unknown> = {}): string {
+  return i18n.t(`${partNamespace(id)}:${key}`, params);
 }
 
 /** Like partText, but undefined when the key has no text (optional texts such as tooltips) */
-export function partTextOptional(id: PartId, key: string): string | undefined {
+export function partTextOptional(id: PartId, key: string, params: Record<string, unknown> = {}): string | undefined {
   const full = `${partNamespace(id)}:${key}`;
-  return i18n.exists(full) ? i18n.t(full) : undefined;
+  return i18n.exists(full) ? i18n.t(full, params) : undefined;
 }
 
 /** Catalog entry of a registered part; name and description follow the current UI language */

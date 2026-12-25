@@ -11,6 +11,7 @@ import { createComponentInstance, getComponentSize, pinKey, setBitWidth, updateP
 import { configurePlexer, configureSplitter } from '../../parts';
 import { configureBitExtender } from '../../parts/bitExtender/model';
 import { changeGateInputCount } from '../../parts/shared/gateInputs';
+import { planRoute } from './sheetRoute';
 
 type C = CircuitComponentInstance;
 /** A pin of a part on the sheet: the part and the pin's key ('out', 'in0', 'sel', ...) */
@@ -43,6 +44,8 @@ const allPinsWide = (c: C, w: number): C => {
   return { ...c, inputs: c.inputs.map(wide), outputs: c.outputs.map(wide) };
 };
 const ROW_GAP = 30;
+/** The body height of an IC instance with `rows` pins on its longer side (the chip look draws at least two rows) */
+const icHeight = (rows: number) => 20 * (Math.max(rows, 2) + 1);
 
 export class Sheet {
   readonly comps: C[] = [];
@@ -52,19 +55,42 @@ export class Sheet {
   private n = 0;
   private column = 0;
   private readonly colY: number[] = [];
+  /** The space below a part before the next one in its column (rows()) */
+  private rowGap = ROW_GAP;
+  /** A wider wire channel left of a column than COL_GAP (px, by column), for finish() */
+  private readonly gapOf = new Map<number, number>();
   /** The column of each part (by id), for finish() */
   private readonly colOf = new Map<string, number>();
   private finished = false;
   /** The body size of each IC instance (by id): asking the engine would load the IC library while presets are made */
   private readonly icSize = new Map<string, { width: number; height: number }>();
 
-  constructor(prefix: string) {
+  /** Lay the wires out in finish() (sheetRoute.ts): tracks and lanes of their own per net, channels as wide as needed */
+  private readonly route: boolean;
+
+  constructor(prefix: string, opts: { route?: boolean } = {}) {
     this.prefix = prefix;
+    this.route = !!opts.route;
   }
 
   /** Parts added from now on go to column `col` */
   col(col: number): this {
     this.column = col;
+    return this;
+  }
+
+  /**
+   * Makes the wire channel left of column `col` `px` wide instead of COL_GAP: room for the router where many wires
+   * run side by side between two columns (a column of bit splitters feeding a column of gates)
+   */
+  channel(col: number, px: number): this {
+    this.gapOf.set(col, px);
+    return this;
+  }
+
+  /** Leaves `px` below each part added from now on (default ROW_GAP): room for wires that run between parts */
+  rows(px: number): this {
+    this.rowGap = px;
     return this;
   }
 
@@ -80,7 +106,7 @@ export class Sheet {
     c = updatePinPositions(c);
     const ys = [...c.inputs, ...c.outputs].map((p) => p.y);
     const bottom = Math.max(y + 40, c.y + getComponentSize(c).height, ...ys);
-    this.colY[col] = Math.ceil((bottom + ROW_GAP) / 10) * 10;
+    this.colY[col] = Math.ceil((bottom + this.rowGap) / 10) * 10;
     this.put(c, col);
     return c;
   }
@@ -114,18 +140,28 @@ export class Sheet {
       left.set(col, Math.min(left.get(col) ?? Infinity, c.x, ...[...c.inputs, ...c.outputs].map((p) => p.x)));
     }
     const cols = [...right.keys()].sort((a, b) => a - b);
+    const sizeOf = (c: C) => this.icSize.get(c.id) ?? getComponentSize(c);
+    const plan = this.route ? planRoute({ comps: this.comps, wires: this.wires, colOf: this.colOf, size: sizeOf }) : null;
+    const GRID = 10;
     const dx = new Map<number, number>();
     let edge = -Infinity;
-    for (const col of cols) {
+    cols.forEach((col, i) => {
       const base = 40 + col * COL_W;
-      const start = edge === -Infinity ? base : Math.ceil((edge + COL_GAP - (left.get(col)! - base)) / 10) * 10;
+      const gap = plan ? Math.max(COL_GAP, GRID * (plan.tracks[i - 1] + 1)) : (this.gapOf.get(col) ?? COL_GAP);
+      const start = edge === -Infinity ? base : Math.ceil((edge + gap - (left.get(col)! - base)) / 10) * 10;
       dx.set(col, start - base);
       edge = right.get(col)! + (start - base);
-    }
+    });
+    const wires = plan?.wires(
+      (k) => right.get(cols[k])! + dx.get(cols[k])!,
+      (k) => (k + 1 < cols.length ? left.get(cols[k + 1])! + dx.get(cols[k + 1])! - (right.get(cols[k])! + dx.get(cols[k])!) : GRID * (plan.tracks[k] + 1)),
+      (col) => dx.get(col) ?? 0,
+    );
     this.comps.forEach((c, i) => {
       const d = dx.get(this.colOf.get(c.id) ?? 0) ?? 0;
       if (d) this.comps[i] = { ...c, x: c.x + d, inputs: c.inputs.map((p) => ({ ...p, x: p.x + d })), outputs: c.outputs.map((p) => ({ ...p, x: p.x + d })) };
     });
+    if (wires) this.wires.splice(0, this.wires.length, ...wires);
     return this;
   }
 
@@ -144,9 +180,9 @@ export class Sheet {
     return [sw, 'out'];
   }
 
-  /** An output port: an LED inside the IC, driven by `src` */
-  output(name: string, src: Pin, width = 1): void {
-    const led = this.add('led', { col: 9, label: name, width, id: `out_${name}` });
+  /** An output port: an LED inside the IC, driven by `src`, in column `col` (default 9) */
+  output(name: string, src: Pin, width = 1, col = 9): void {
+    const led = this.add('led', { col, label: name, width, id: `out_${name}` });
     this.link(src, [led, 'in']);
     this.ports.push({ id: `p_out_${name}`, name, type: 'output', targetCompId: led.id, targetPinId: this.pin(led, 'in').id, ...(width > 1 ? { width } : {}) });
   }
@@ -271,8 +307,9 @@ export class Sheet {
       state: { subcircuitId: def.id, subcircuitName: def.name, subcircuitCode: def.chipCode ?? 'IC-CUSTOM' },
     };
     this.put(c, col);
-    this.icSize.set(id, { width: 120, height: 20 * (Math.max(c.inputs.length, c.outputs.length) + 1) });
-    this.colY[col] = Math.ceil((y + 20 * (Math.max(c.inputs.length, c.outputs.length) + 1) + ROW_GAP) / 10) * 10;
+    const height = icHeight(Math.max(c.inputs.length, c.outputs.length));
+    this.icSize.set(id, { width: 120, height });
+    this.colY[col] = Math.ceil((y + height + this.rowGap) / 10) * 10;
     return {
       comp: c,
       in: (name: string): Pin => [c, `p_in_${name}`],
@@ -288,10 +325,10 @@ export class Sheet {
     const col = this.column;
     const y = this.colY[col] ?? 40;
     const c = make(40 + col * COL_W, y);
-    const height = 20 * (Math.max(c.inputs.length, c.outputs.length) + 1);
+    const height = icHeight(Math.max(c.inputs.length, c.outputs.length));
     this.put(c, col);
     this.icSize.set(c.id, { width: 120, height });
-    this.colY[col] = Math.ceil((y + height + ROW_GAP) / 10) * 10;
+    this.colY[col] = Math.ceil((y + height + this.rowGap) / 10) * 10;
     const pin = (name: string): Pin => {
       const p = [...c.inputs, ...c.outputs].find((q) => q.name === name);
       if (!p) throw new Error(`sheet ${this.prefix}: no port ${name} on ${c.id}`);

@@ -1,6 +1,7 @@
 import type { CircuitWire, CircuitPin, CircuitComponentInstance } from '../types/circuit';
 import type { SignalValue } from '../types/logic';
 import { getPart } from '../parts';
+import { WireRouteGrid, foreign } from './wireRouteGrid';
 
 export const GRID_SIZE = 10;
 
@@ -838,7 +839,15 @@ export const computeWireShortening = (
  * 3. Splits segments wherever another wire's endpoint or a component pin touches their interior (`doSplits`).
  * 4. Merges collinear segments meeting at a degree-2 point where no pin or perpendicular wire exists (`doMerges`).
  */
-export const repairWires = (wires: CircuitWire[], components: CircuitComponentInstance[]): CircuitWire[] => {
+export const repairWires = (
+  wires: CircuitWire[],
+  components: CircuitComponentInstance[],
+  opts?: RepairWiresOptions
+): CircuitWire[] => {
+  if (opts?.keepPinWires) {
+    const { kept, rest } = splitPinWires(wires, components, opts.keepPinWires);
+    if (kept.length) return [...repairWires(rest, components), ...kept];
+  }
   // Routing a big circuit takes seconds, and a .circ import routes each circuit used as an IC twice (its
   // definition, then its sheet) with the same input: big inputs keep their result for the same input
   if (wires.length <= REPAIR_CACHE_MIN) return repairWiresNow(wires, components);
@@ -850,8 +859,110 @@ export const repairWires = (wires: CircuitWire[], components: CircuitComponentIn
   while (repairCache.size > 4) repairCache.delete(repairCache.keys().next().value!);
   return out;
 };
+export interface RepairWiresOptions {
+  /**
+   * Leave pin-to-pin wires (no start, end or branch point: the canvas draws them from their pins, at their elbowX or
+   * through their waypoints, so they follow a moved part by themselves) as they are, unless another wire starts, ends
+   * or branches on the path the canvas draws for one (that one is routed, so the touch becomes a junction as without
+   * the option). For edits: an IC's sheet opens with the generator's laid-out pin-to-pin wires, and routing hundreds of
+   * them on its first edit took seconds and redrew the whole sheet (docs/design/v3-gate-level-rv32i.md, K5 and section
+   * 15). A moved part's wires with waypoints drop them (translateWiresForMovedComponents), unless both ends moved
+   * together. A function says which pin-to-pin wires may stay (e.g. not the ones of a part whose pins changed).
+   */
+  keepPinWires?: boolean | ((w: CircuitWire) => boolean);
+}
+
+/**
+ * A pin-to-pin wire: both pins found, no start, end or branch point. It may carry bends of its own (elbowX, or the
+ * waypoints of a generator's laid-out wire, docs/design/v3-gate-level-rv32i.md section 15): it joins its net by its
+ * pin ids whatever its drawing, so keeping it never changes a net.
+ */
+const isPinWire = (w: CircuitWire, pinById: Map<string, CircuitPin>): boolean =>
+  !w.startPoint && !w.endPoint && !w.branchPoint && pinById.has(w.fromPinId) && pinById.has(w.toPinId);
+
+/** The wires keepPinWires leaves as they are (`kept`), and the ones to repair (`rest`) */
+export function splitPinWires(
+  wires: CircuitWire[],
+  components: CircuitComponentInstance[],
+  may: RepairWiresOptions['keepPinWires'] = true
+): { kept: CircuitWire[]; rest: CircuitWire[] } {
+  const pinById = new Map<string, CircuitPin>();
+  for (const c of components) {
+    for (const p of c.inputs) if (!pinById.has(p.id)) pinById.set(p.id, p);
+    for (const p of c.outputs) if (!pinById.has(p.id)) pinById.set(p.id, p);
+  }
+  const pin: CircuitWire[] = [];
+  const rest: CircuitWire[] = [];
+  for (const w of wires) (isPinWire(w, pinById) && (may === true || (may !== false && may(w))) ? pin : rest).push(w);
+  if (!pin.length) return { kept: [], rest };
+  // the points the other wires have on the grid: a pin wire whose drawn path passes one (between its pins) is routed;
+  // a point of a wire that shares a pin with it is left alone (both are on that pin's net already: the bends of a
+  // laid-out net's wires lie on each other's tracks)
+  const touch = new Map<string, (readonly [string, string] | null)[]>();
+  for (const w of rest) {
+    const pins = pinById.has(w.fromPinId) && pinById.has(w.toPinId) ? ([w.fromPinId, w.toPinId] as const) : null;
+    const add = (p?: WirePoint) => {
+      if (!p) return;
+      const k = `${snapTo10(p.x)},${snapTo10(p.y)}`;
+      const at = touch.get(k);
+      if (at) at.push(pins);
+      else touch.set(k, [pins]);
+    };
+    add(w.startPoint);
+    add(w.endPoint);
+    add(w.branchPoint);
+    w.waypoints?.forEach(add);
+  }
+  const foreign = (k: string, w: CircuitWire): boolean =>
+    touch.get(k)?.some((p) => !p || (p[0] !== w.fromPinId && p[0] !== w.toPinId && p[1] !== w.fromPinId && p[1] !== w.toPinId)) ?? false;
+  const kept: CircuitWire[] = [];
+  for (const w of pin) {
+    let hit = false;
+    if (touch.size) {
+      const a = snapPt10(pinById.get(w.fromPinId)!);
+      const b = snapPt10(pinById.get(w.toPinId)!);
+      for (const s of getWireOrthogonalSegments(w, a, b)) {
+        const dx = Math.sign(s.x2 - s.x1) * GRID_SIZE;
+        const dy = Math.sign(s.y2 - s.y1) * GRID_SIZE;
+        for (let x = s.x1, y = s.y1; ; x += dx, y += dy) {
+          if (!((x === a.x && y === a.y) || (x === b.x && y === b.y)) && foreign(`${x},${y}`, w)) hit = true;
+          if (hit || (x === s.x2 && y === s.y2)) break;
+        }
+        if (hit) break;
+      }
+    }
+    (hit ? rest : kept).push(w);
+  }
+  return { kept, rest };
+}
+
+/**
+ * Kept pin-to-pin wires after parts moved: a wire with waypoints between two parts that moved by the same delta moves
+ * with them; one with only one end moved drops its waypoints (its old bends would leave the moved pin on a slant) and is
+ * drawn from its pins again, as a plain pin wire is. The others stay the same objects.
+ */
+function followPins(
+  kept: CircuitWire[],
+  comps: CircuitComponentInstance[],
+  deltas: Map<string, { dx: number; dy: number }>
+): CircuitWire[] {
+  if (!kept.some((w) => w.waypoints?.length)) return kept;
+  const ownerOf = new Map<string, string>();
+  for (const c of comps) for (const p of [...c.inputs, ...c.outputs]) if (!ownerOf.has(p.id)) ownerOf.set(p.id, c.id);
+  return kept.map((w) => {
+    if (!w.waypoints?.length) return w;
+    const a = deltas.get(ownerOf.get(w.fromPinId) ?? ''), b = deltas.get(ownerOf.get(w.toPinId) ?? '');
+    if (!a && !b) return w;
+    if (a && b && a.dx === b.dx && a.dy === b.dy) return { ...w, waypoints: w.waypoints.map((p) => ({ x: p.x + a.dx, y: p.y + a.dy })) };
+    const { waypoints: _w, ...plain } = w;
+    return plain;
+  });
+}
+
 const REPAIR_CACHE_MIN = 300;
 const repairCache = new Map<string, CircuitWire[]>();
+/** Forgets the kept results (the router benchmark times repeated runs) */
+export const clearRepairWiresCache = () => repairCache.clear();
 
 const repairWiresNow = (
   wires: CircuitWire[],
@@ -866,14 +977,13 @@ const repairWiresNow = (
     }
   }
 
-  const findPinById = (pinId: string): CircuitPin | null => {
-    if (!pinId) return null;
-    for (const comp of components) {
-      for (const p of comp.inputs) if (p.id === pinId) return p;
-      for (const p of comp.outputs) if (p.id === pinId) return p;
-    }
-    return null;
-  };
+  // pins by id, the first one of an id as a scan of the parts would find it
+  const pinById = new Map<string, CircuitPin>();
+  for (const comp of components) {
+    for (const p of comp.inputs) if (!pinById.has(p.id)) pinById.set(p.id, p);
+    for (const p of comp.outputs) if (!pinById.has(p.id)) pinById.set(p.id, p);
+  }
+  const findPinById = (pinId: string): CircuitPin | null => (pinId ? (pinById.get(pinId) ?? null) : null);
 
   // Step 0: Decompose all wires into canonical straight segments.
   // For legacy/preset wires (wires without explicit startPoint & endPoint), use net-aware
@@ -957,37 +1067,17 @@ const repairWiresNow = (
     netId: string;
   }
   const placedNetSegs: RoutedNetSeg[] = [];
-  // placedNetSegs by line: vertical ones by x, horizontal ones by y (a point or a collinear segment can only
-  // meet the segments on its own line, so the checks below look there instead of scanning every segment)
-  const vSegsAtX = new Map<number, RoutedNetSeg[]>();
-  const hSegsAtY = new Map<number, RoutedNetSeg[]>();
-  const indexSeg = (s: RoutedNetSeg) => {
-    const m = s.isVertical ? vSegsAtX : hSegsAtY;
-    const k = s.isVertical ? s.x0 : s.y0;
-    const list = m.get(k);
-    if (list) list.push(s);
-    else m.set(k, [s]);
+  // the vertical ones of placedNetSegs by net, in the same order (fan-out trunks to reuse)
+  const vertSegsOfNet = new Map<string, RoutedNetSeg[]>();
+  const indexNetSeg = (s: RoutedNetSeg) => {
+    if (!s.isVertical) return;
+    const l = vertSegsOfNet.get(s.netId);
+    if (l) l.push(s);
+    else vertSegsOfNet.set(s.netId, [s]);
   };
-  const reindexSegs = () => {
-    vSegsAtX.clear();
-    hSegsAtY.clear();
-    for (const s of placedNetSegs) indexSeg(s);
-  };
+  const compById = new Map<string, CircuitComponentInstance>();
+  for (const c of components) if (!compById.has(c.id)) compById.set(c.id, c);
   const netCorners = new Map<string, string>(); // "x,y" -> netId
-  // Grid points as one number (routes run on the 10px grid), for the per-point checks of a candidate path;
-  // pinNum / cornerNum mirror pinNetAtLoc / netCorners under that key
-  const numKey = (x: number, y: number) => (x + 1e6) * 4e6 + (y + 1e6);
-  const keyNum = (k: string) => {
-    const c = k.indexOf(',');
-    return numKey(Number(k.slice(0, c)), Number(k.slice(c + 1)));
-  };
-  const pinNum = new Map<number, string>();
-  for (const [k, net] of pinNetAtLoc) pinNum.set(keyNum(k), net);
-  const cornerNum = new Map<number, string>();
-  const syncCornerNum = () => {
-    cornerNum.clear();
-    for (const [k, net] of netCorners) cornerNum.set(keyNum(k), net);
-  };
 
   // Auto-routed wires must not run through component bodies (pins sit on the body border, so only the
   // strict interior is an obstacle). Dense or overlapping layouts fall back to body-blind routing.
@@ -996,27 +1086,86 @@ const repairWiresNow = (
     const r = getComponentBodyRect(comp);
     if (r) bodyRects.push(r);
   }
-  // the grid points strictly inside a body, found once (a candidate path asks for every point it passes)
-  const insideBodyPts = new Set<number>();
-  for (const r of bodyRects) {
-    for (let x = Math.floor(r.x0 / GRID_SIZE) * GRID_SIZE; x < r.x1; x += GRID_SIZE) {
-      if (x <= r.x0) continue;
-      for (let y = Math.floor(r.y0 / GRID_SIZE) * GRID_SIZE; y < r.y1; y += GRID_SIZE) {
-        if (y > r.y0) insideBodyPts.add(numKey(x, y));
-      }
+
+  // Pins, corners and segments of placedNetSegs on an occupancy grid (wireRouteGrid.ts), so a candidate path and the
+  // grid search read cells instead of scanning every pin and wire. Net ids as numbers there. The grid covers every
+  // point the router can touch (pins, wire ends and bends, bodies, a margin for detours and the search window); a
+  // point past it grows it.
+  const netNums = new Map<string, number>();
+  const netNo = (netId: string): number => {
+    let n = netNums.get(netId);
+    if (n === undefined) {
+      n = netNums.size;
+      netNums.set(netId, n);
+    }
+    return n;
+  };
+  const grid = new WireRouteGrid(bodyRects);
+  const GRID_MARGIN = 400;
+  let gx0 = Infinity;
+  let gy0 = Infinity;
+  let gx1 = -Infinity;
+  let gy1 = -Infinity;
+  const extend = (x: number, y: number) => {
+    if (x < gx0) gx0 = x;
+    if (x > gx1) gx1 = x;
+    if (y < gy0) gy0 = y;
+    if (y > gy1) gy1 = y;
+  };
+  const parseLoc = (k: string): [number, number] => {
+    const c = k.indexOf(',');
+    return [Number(k.slice(0, c)), Number(k.slice(c + 1))];
+  };
+  const fillGrid = () => {
+    grid.reset(gx0, gy0, gx1, gy1);
+    for (const [k, net] of pinNetAtLoc) {
+      const [x, y] = parseLoc(k);
+      grid.setPin(x, y, netNo(net));
+    }
+    for (const [k, net] of netCorners) {
+      const [x, y] = parseLoc(k);
+      grid.setCorner(x, y, netNo(net));
+    }
+    vertSegsOfNet.clear();
+    for (const s of placedNetSegs) {
+      grid.addSeg(s.isVertical, s.x0, s.y0, s.x1, s.y1, netNo(s.netId));
+      indexNetSeg(s);
+    }
+  };
+  // Makes the grid cover a box (px, on the grid), with the margin when it has to grow
+  const ensureGrid = (x0: number, y0: number, x1: number, y1: number) => {
+    if (grid.covers(x0, y0, x1, y1)) return;
+    extend(x0 - GRID_MARGIN, y0 - GRID_MARGIN);
+    extend(x1 + GRID_MARGIN, y1 + GRID_MARGIN);
+    fillGrid();
+  };
+  for (const k of pinNetAtLoc.keys()) {
+    const [x, y] = parseLoc(k);
+    extend(x, y);
+  }
+  for (const it of resolvedEndpoints) {
+    extend(it.sPt.x, it.sPt.y);
+    extend(it.ePt.x, it.ePt.y);
+    for (const p of it.wire.waypoints ?? []) {
+      const sp = snapPt10(p);
+      extend(sp.x, sp.y);
     }
   }
-  const isInsideBody = (x: number, y: number): boolean => {
-    if (x % GRID_SIZE === 0 && y % GRID_SIZE === 0) return insideBodyPts.has(numKey(x, y));
-    for (const r of bodyRects) {
-      if (x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1) return true;
-    }
-    return false;
-  };
+  for (const r of bodyRects) {
+    extend(r.x0, r.y0);
+    extend(r.x1, r.y1);
+  }
+  if (gx0 === Infinity) extend(0, 0);
+  gx0 -= GRID_MARGIN;
+  gy0 -= GRID_MARGIN;
+  gx1 += GRID_MARGIN;
+  gy1 += GRID_MARGIN;
+  fillGrid();
 
   const recordCorner = (pt: WirePoint, netId: string) => {
+    ensureGrid(pt.x, pt.y, pt.x, pt.y);
     netCorners.set(`${pt.x},${pt.y}`, netId);
-    cornerNum.set(numKey(pt.x, pt.y), netId);
+    grid.setCorner(pt.x, pt.y, netNo(netId));
   };
 
   const recordSeg = (cSeg: CanonicalSeg, netId: string) => {
@@ -1028,18 +1177,55 @@ const repairWiresNow = (
       y1: cSeg.y1,
       netId,
     };
+    ensureGrid(s.x0, s.y0, s.x1, s.y1);
     placedNetSegs.push(s);
-    indexSeg(s);
+    indexNetSeg(s);
+    grid.addSeg(s.isVertical, s.x0, s.y0, s.x1, s.y1, netNo(netId));
     recordCorner({ x: cSeg.x0, y: cSeg.y0 }, netId);
     recordCorner({ x: cSeg.x1, y: cSeg.y1 }, netId);
   };
 
-  const isPointOnRoutedSeg = (px: number, py: number, s: RoutedNetSeg): boolean => {
-    if (s.isVertical) return px === s.x0 && py >= s.y0 && py <= s.y1;
-    return py === s.y0 && px >= s.x0 && px <= s.x1;
+  // A straight piece of a candidate path is free when no pin or corner of another net is on it (nor a body inside,
+  // with avoidBodies) and no segment of another net runs along it (two segments on the grid that overlap share a grid
+  // point, so a covered point is an overlap)
+  const isStraightFree = (vertical: boolean, x0: number, y0: number, x1: number, y1: number, v: number, avoidBodies: boolean) => {
+    if (vertical) {
+      for (let y = y0; y <= y1; y += GRID_SIZE) {
+        const c = grid.at(x0, y);
+        if (c < 0) continue;
+        if ((avoidBodies && grid.inBody(c)) || grid.blocked(c, v) || foreign(grid.vSeg(c), v)) return false;
+      }
+    } else {
+      for (let x = x0; x <= x1; x += GRID_SIZE) {
+        const c = grid.at(x, y0);
+        if (c < 0) continue;
+        if ((avoidBodies && grid.inBody(c)) || grid.blocked(c, v) || foreign(grid.hSeg(c), v)) return false;
+      }
+    }
+    return true;
   };
 
-  const isCandidatePathValid = (pts: WirePoint[], netId: string, avoidBodies = false): boolean => {
+  // isStraightFree through a memo of the answers keyed by the piece's end cells (a piece from x0, y0 to x1, y1 is
+  // vertical when x0 = x1; a piece in a path is never slanted)
+  const isPieceFree = (x0: number, y0: number, x1: number, y1: number, v: number, avoidBodies: boolean, memo?: Map<number, boolean>) => {
+    const isVert = x0 === x1;
+    const a = memo ? grid.at(x0, y0) : -1;
+    const b = memo ? grid.at(x1, y1) : -1;
+    if (a < 0 || b < 0) return isStraightFree(isVert, x0, y0, x1, y1, v, avoidBodies);
+    const key = (a * 2 + (isVert ? 1 : 0)) * grid.w * grid.h + b;
+    let free = memo!.get(key);
+    if (free === undefined) {
+      free = isStraightFree(isVert, x0, y0, x1, y1, v, avoidBodies);
+      memo!.set(key, free);
+    }
+    return free;
+  };
+
+  /**
+   * Whether a path may be placed for a net. `memo` keeps the answers for straight pieces while nothing is placed (the
+   * candidates of one connection share their first and last pieces), keyed by the pieces' end cells.
+   */
+  const isCandidatePathValid = (pts: WirePoint[], netId: string, avoidBodies = false, memo?: Map<number, boolean>): boolean => {
     const cleanPts: WirePoint[] = [pts[0]];
     for (let i = 1; i < pts.length; i++) {
       const prev = cleanPts[cleanPts.length - 1];
@@ -1048,230 +1234,445 @@ const repairWiresNow = (
       }
     }
     if (cleanPts.length < 2) return true;
+    const v = netNo(netId) + 1;
 
-    // Check corners against existing segments/pins of other nets
-    for (const pt of cleanPts) {
-      const k = `${pt.x},${pt.y}`;
-      const pinNet = pinNetAtLoc.get(k);
-      if (pinNet && pinNet !== netId) return false;
-      const cornerNet = netCorners.get(k);
-      if (cornerNet && cornerNet !== netId) return false;
-      for (const s of vSegsAtX.get(pt.x) ?? []) {
-        if (s.netId !== netId && isPointOnRoutedSeg(pt.x, pt.y, s)) return false;
-      }
-      for (const s of hSegsAtY.get(pt.y) ?? []) {
-        if (s.netId !== netId && isPointOnRoutedSeg(pt.x, pt.y, s)) return false;
-      }
+    // Corners: not on a pin, corner or segment of another net (a point past the grid holds nothing)
+    for (let n = 0; n < cleanPts.length; n++) {
+      const pt = cleanPts[n];
+      const i = grid.at(pt.x, pt.y);
+      if (i < 0) continue;
+      if (grid.blocked(i, v)) return false;
+      // An end at this net's own pin that lies inside another net's wire (a part moved onto it): the pin does not
+      // split that wire (Step 3), so the path may start there as long as it leaves across the wire, not along it
+      if ((n === 0 || n === cleanPts.length - 1) && pinNetAtLoc.get(`${pt.x},${pt.y}`) === netId) continue;
+      if (foreign(grid.hSeg(i), v) || foreign(grid.vSeg(i), v)) return false;
     }
 
-    // Check each segment against pins, corners, and collinear overlaps of other nets
     for (let i = 0; i < cleanPts.length - 1; i++) {
       const pA = cleanPts[i];
       const pB = cleanPts[i + 1];
-      const isVert = pA.x === pB.x;
       const x0 = Math.min(pA.x, pB.x);
       const x1 = Math.max(pA.x, pB.x);
       const y0 = Math.min(pA.y, pB.y);
       const y1 = Math.max(pA.y, pB.y);
-
-      if (isVert) {
-        for (let y = y0; y <= y1; y += GRID_SIZE) {
-          if (avoidBodies && isInsideBody(x0, y)) return false;
-          const k = numKey(x0, y);
-          const pNet = pinNum.get(k);
-          if (pNet && pNet !== netId) return false;
-          const cNet = cornerNum.get(k);
-          if (cNet && cNet !== netId) return false;
-        }
-        for (const s of vSegsAtX.get(x0) ?? []) {
-          if (s.netId === netId) continue;
-          if (Math.max(y0, s.y0) <= Math.min(y1, s.y1)) return false;
-        }
-      } else {
-        for (let x = x0; x <= x1; x += GRID_SIZE) {
-          if (avoidBodies && isInsideBody(x, y0)) return false;
-          const k = numKey(x, y0);
-          const pNet = pinNum.get(k);
-          if (pNet && pNet !== netId) return false;
-          const cNet = cornerNum.get(k);
-          if (cNet && cNet !== netId) return false;
-        }
-        for (const s of hSegsAtY.get(y0) ?? []) {
-          if (s.netId === netId) continue;
-          if (Math.max(x0, s.x0) <= Math.min(x1, s.x1)) return false;
-        }
-      }
+      if (!isPieceFree(x0, y0, x1, y1, v, avoidBodies, memo)) return false;
     }
 
     return true;
   };
 
+  // Search state of gridRoute, kept between calls: a state's cost and step back are valid only when its stamp is
+  // the current search's (no clearing of up to 2 x 250 000 states a call)
+  // The search window's size cap: a big circuit's search (A*, below) visits little of it, so its window may be larger
+  const MAX_WINDOW = 250000;
+  const MAX_WINDOW_BIG = 1000000;
+  let searchCap = 0;
+  let dist = new Int32Array(0); // costs are whole: 1 a cell, BEND a turn
+  let prev = new Int32Array(0);
+  let stamp = new Uint32Array(0);
+  let seen = new Uint32Array(0);
+  let closed = new Uint32Array(0);
+  let seenSide = new Uint8Array(0);
+  // The reach test's walks (gridRoute): a side holds at most about 6 x REACH_BUDGET states (a side passing the budget
+  // gets 3 states an iteration while the other, under it, uses up its own)
+  const REACH_BUDGET = 200;
+  const queueA = new Int32Array(8 * REACH_BUDGET + 64);
+  const queueB = new Int32Array(8 * REACH_BUDGET + 64);
+  let curStamp = 0;
+  const heapC: number[] = [];
+  const heapS: number[] = [];
+  // the A* search's lists: heads by cost + estimate (mod 16), and a pool of (state, next) entries
+  const bucketHead = new Int32Array(16);
+  let poolS = new Int32Array(1 << 16);
+  let poolNext = new Int32Array(1 << 16);
+
   // A big circuit (an imported RAM of hundreds of parts) takes seconds per pass: see BIG below
   let gridAstar = false;
   const gridRoute = (sPt: WirePoint, ePt: WirePoint, netId: string, avoidBodies = false): WirePoint[] | null => {
-    const MARGIN = 300;
+    const MARGIN = gridAstar ? 500 : 300;
     const minX = Math.min(sPt.x, ePt.x) - MARGIN;
     const minY = Math.min(sPt.y, ePt.y) - MARGIN;
     const W = (Math.max(sPt.x, ePt.x) + MARGIN - minX) / GRID_SIZE + 1;
     const H = (Math.max(sPt.y, ePt.y) + MARGIN - minY) / GRID_SIZE + 1;
-    if (W * H > 250000) return null;
+    if (W * H > (gridAstar ? MAX_WINDOW_BIG : MAX_WINDOW)) return null;
+    ensureGrid(minX, minY, minX + (W - 1) * GRID_SIZE, minY + (H - 1) * GRID_SIZE);
 
-    const blocked = new Uint8Array(W * H); // foreign pin / corner / endpoint
-    const hCover = new Uint8Array(W * H); // covered by a foreign horizontal segment
-    const vCover = new Uint8Array(W * H); // covered by a foreign vertical segment
-    const idx = (x: number, y: number) => {
-      const ix = (x - minX) / GRID_SIZE;
-      const iy = (y - minY) / GRID_SIZE;
-      return ix < 0 || iy < 0 || ix >= W || iy >= H ? -1 : iy * W + ix;
+    const N = W * H * 2;
+    if (N > searchCap) {
+      searchCap = Math.max(N, Math.min(2 * MAX_WINDOW_BIG, searchCap * 2));
+      dist = new Int32Array(searchCap);
+      prev = new Int32Array(searchCap);
+      stamp = new Uint32Array(searchCap);
+      seen = new Uint32Array(searchCap);
+      closed = new Uint32Array(searchCap);
+      seenSide = new Uint8Array(searchCap);
+      curStamp = 0;
+    }
+    curStamp++;
+    if (curStamp === 0xffffffff) {
+      stamp.fill(0);
+      seen.fill(0);
+      closed.fill(0);
+      curStamp = 1;
+    }
+    const cur = curStamp;
+    const v = netNo(netId) + 1;
+    // window cell -> grid cell: the window lies inside the grid, row by row
+    const gOff = grid.at(minX, minY);
+    const gW = grid.w;
+    const dense = grid.dense;
+    const gcell = dense
+      ? (cell: number) => {
+          const cx = cell % W;
+          return gOff + ((cell - cx) / W) * gW + cx;
+        }
+      : (cell: number) => {
+          const cx = cell % W;
+          return grid.at(minX + cx * GRID_SIZE, minY + ((cell - cx) / W) * GRID_SIZE);
+        };
+    const sI = ((sPt.y - minY) / GRID_SIZE) * W + (sPt.x - minX) / GRID_SIZE;
+    const eI = ((ePt.y - minY) / GRID_SIZE) * W + (ePt.x - minX) / GRID_SIZE;
+    // foreign pin / corner / body (the two ends never are)
+    const blocked = (cell: number, g: number) =>
+      cell !== sI && cell !== eI && (grid.blocked(g, v) || (avoidBodies && grid.inBody(g)));
+    const distOf = (st: number) => (stamp[st] === cur ? dist[st] : Infinity);
+
+    // Whether the two ends cannot be joined at all. The search's moves can be taken back (it enters only cells that
+    // are not blocked, and its overlap test looks at both cells), so a breadth-first walk from each end, one state
+    // each in turn, proves there is no route once either walk runs out: the search would visit every state it can
+    // reach to find nothing. A walled-in pin is the usual case, and this answers it at the cost of its few states.
+    // When the walks meet, or both pass the budget, the search runs (and finds the same route as without this).
+    const unreachable = (): boolean => {
+      let tailA = 0;
+      let tailB = 0;
+      // marks a state for a side; true when the other side has it already (the ends are joined)
+      const visit = (s: number, side: number): boolean => {
+        if (seen[s] === cur) return seenSide[s] !== side;
+        seen[s] = cur;
+        seenSide[s] = side;
+        if (side === 0) queueA[tailA++] = s;
+        else queueB[tailB++] = s;
+        return false;
+      };
+      const expand = (s: number, side: number): boolean => {
+        const cell = s >> 1;
+        const d = s & 1;
+        const g = gcell(cell);
+        const hHere = foreign(grid.hSeg(g), v);
+        const vHere = foreign(grid.vSeg(g), v);
+        if (!hHere && !vHere && !blocked(cell, g) && visit(cell * 2 + (1 - d), side)) return true;
+        const cx = cell % W;
+        const cy = (cell - cx) / W;
+        for (let step = -1; step <= 1; step += 2) {
+          const nx = d === 0 ? cx + step : cx;
+          const ny = d === 1 ? cy + step : cy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const ncell = ny * W + nx;
+          const ng = gcell(ncell);
+          if (blocked(ncell, ng)) continue;
+          if (d === 0 && hHere && foreign(grid.hSeg(ng), v)) continue;
+          if (d === 1 && vHere && foreign(grid.vSeg(ng), v)) continue;
+          if (visit(ncell * 2 + d, side)) return true;
+        }
+        return false;
+      };
+      visit(sI * 2, 0);
+      visit(sI * 2 + 1, 0);
+      if (visit(eI * 2, 1) || visit(eI * 2 + 1, 1)) return false;
+      let headA = 0;
+      let headB = 0;
+      for (;;) {
+        if (headA === tailA || headB === tailB) return true;
+        if (tailA > REACH_BUDGET && tailB > REACH_BUDGET) return false;
+        if (expand(queueA[headA++], 0)) return false;
+        if (headB < tailB && expand(queueB[headB++], 1)) return false;
+      }
     };
-    const parseKey = (k: string) => k.split(',').map(Number);
-    for (const [k, net] of pinNetAtLoc) {
-      if (net === netId) continue;
-      const [x, y] = parseKey(k);
-      const i = idx(x, y);
-      if (i >= 0) blocked[i] = 1;
-    }
-    for (const [k, net] of netCorners) {
-      if (net === netId) continue;
-      const [x, y] = parseKey(k);
-      const i = idx(x, y);
-      if (i >= 0) blocked[i] = 1;
-    }
-    for (const sg of placedNetSegs) {
-      if (sg.netId === netId) continue;
-      if (sg.isVertical) {
-        for (let y = sg.y0; y <= sg.y1; y += GRID_SIZE) {
-          const i = idx(sg.x0, y);
-          if (i >= 0) vCover[i] = 1;
-        }
-      } else {
-        for (let x = sg.x0; x <= sg.x1; x += GRID_SIZE) {
-          const i = idx(x, sg.y0);
-          if (i >= 0) hCover[i] = 1;
-        }
-      }
-    }
-    if (avoidBodies) {
-      for (const r of bodyRects) {
-        for (let x = Math.ceil(r.x0 / GRID_SIZE) * GRID_SIZE; x < r.x1; x += GRID_SIZE) {
-          if (x <= r.x0) continue;
-          for (let y = Math.ceil(r.y0 / GRID_SIZE) * GRID_SIZE; y < r.y1; y += GRID_SIZE) {
-            if (y <= r.y0) continue;
-            const i = idx(x, y);
-            if (i >= 0) blocked[i] = 1;
-          }
-        }
-      }
-    }
-    const sI = idx(sPt.x, sPt.y);
-    const eI = idx(ePt.x, ePt.y);
-    blocked[sI] = 0;
-    blocked[eI] = 0;
+    if (unreachable()) return null;
 
     const BEND = 4;
-    const N = W * H * 2;
-    const dist = new Float64Array(N).fill(Infinity);
-    const prev = new Int32Array(N).fill(-1);
-    // Binary min-heap of (cost, state) as two parallel arrays (no pair objects): the same sift steps as a
-    // heap of pairs, so equal costs come out in the same order
-    const heapC: number[] = [];
-    const heapS: number[] = [];
-    const swap = (a: number, b: number) => {
-      const c = heapC[a];
-      heapC[a] = heapC[b];
-      heapC[b] = c;
-      const s = heapS[a];
-      heapS[a] = heapS[b];
-      heapS[b] = s;
-    };
-    const push = (c: number, st: number) => {
-      heapC.push(c);
-      heapS.push(st);
-      let i = heapC.length - 1;
-      while (i > 0) {
-        const p = (i - 1) >> 1;
-        if (heapC[p] <= heapC[i]) break;
-        swap(p, i);
-        i = p;
-      }
-    };
-    let popC = 0;
-    let popS = 0;
-    const pop = () => {
-      popC = heapC[0];
-      popS = heapS[0];
-      const lastC = heapC.pop()!;
-      const lastS = heapS.pop()!;
-      const n = heapC.length;
-      if (n > 0) {
-        heapC[0] = lastC;
-        heapS[0] = lastS;
-        let i = 0;
-        for (;;) {
-          const l = 2 * i + 1;
-          const r = l + 1;
-          let m = i;
-          if (l < n && heapC[l] < heapC[m]) m = l;
-          if (r < n && heapC[r] < heapC[m]) m = r;
-          if (m === i) break;
-          swap(m, i);
-          i = m;
-        }
-      }
-    };
-    // A big circuit searches toward the goal (A*: the cells still to go as the estimate, which never
-    // overestimates, so the route found costs the same; among equally cheap routes another may be taken).
-    // Elsewhere the estimate is 0: the plain search, unchanged.
-    const ex = eI % W;
-    const ey = (eI - ex) / W;
-    const est = gridAstar
-      ? (cell: number) => {
-          const x = cell % W;
-          return Math.abs(x - ex) + Math.abs((cell - x) / W - ey);
-        }
-      : () => 0;
-    for (const d of [0, 1]) {
-      dist[sI * 2 + d] = 0;
-      push(est(sI), sI * 2 + d);
-    }
     let goal = -1;
-    while (heapC.length > 0) {
-      pop();
-      const st = popS;
-      const c = popC - est(st >> 1);
-      if (c > dist[st]) continue;
-      const cell = st >> 1;
-      const d = st & 1; // 0 = horizontal, 1 = vertical
-      if (cell === eI) {
-        goal = st;
-        break;
+    let st = 0;
+    let push: (cost: number, s: number) => void = () => {};
+    const relax = (nst: number, nc: number) => {
+      if (nc < distOf(nst)) {
+        dist[nst] = nc;
+        stamp[nst] = cur;
+        prev[nst] = st;
+        push(nc, nst);
       }
-      const relax = (nst: number, nc: number) => {
-        if (nc < dist[nst]) {
-          dist[nst] = nc;
-          prev[nst] = st;
-          push(nc + est(nst >> 1), nst);
-        }
-      };
-      // Turn in place (not allowed on foreign wires: a corner there would connect to them)
-      if (!hCover[cell] && !vCover[cell] && !blocked[cell]) relax(cell * 2 + (1 - d), c + BEND);
+    };
+    // The moves from state st (cost c): turn in place (not on foreign wires: a corner there would connect to
+    // them), or one cell on along the state's axis
+    const pinA = grid.pinA;
+    const cornerA = grid.cornerA;
+    const hA = grid.hA;
+    const vA = grid.vA;
+    const bodyA = grid.bodyA;
+    // blocked() on the arrays of a dense grid
+    const blockedDense = (cell: number, g: number) => {
+      if (cell === sI || cell === eI) return false;
+      const p = pinA[g];
+      if (p !== 0 && p !== v) return true;
+      const k = cornerA[g];
+      if (k !== 0 && k !== v) return true;
+      return avoidBodies && bodyA[g] === 1;
+    };
+    // expandState for a dense grid: the same moves, read from the arrays (the search's inner loop)
+    const expandDense = (c: number) => {
+      const cell = st >> 1;
+      const d = st & 1;
       const cx = cell % W;
       const cy = (cell - cx) / W;
-      for (const step of [-1, 1]) {
+      const g = gOff + cy * gW + cx;
+      const hc = hA[g];
+      const vc = vA[g];
+      const hHere = hc !== 0 && hc !== v;
+      const vHere = vc !== 0 && vc !== v;
+      if (!hHere && !vHere && !blockedDense(cell, g)) relax(cell * 2 + (1 - d), c + BEND);
+      if (d === 0) {
+        if (cx > 0 && !blockedDense(cell - 1, g - 1)) {
+          const n = hA[g - 1];
+          if (!(hHere && n !== 0 && n !== v)) relax((cell - 1) * 2, c + 1);
+        }
+        if (cx < W - 1 && !blockedDense(cell + 1, g + 1)) {
+          const n = hA[g + 1];
+          if (!(hHere && n !== 0 && n !== v)) relax((cell + 1) * 2, c + 1);
+        }
+      } else {
+        if (cy > 0 && !blockedDense(cell - W, g - gW)) {
+          const n = vA[g - gW];
+          if (!(vHere && n !== 0 && n !== v)) relax((cell - W) * 2 + 1, c + 1);
+        }
+        if (cy < H - 1 && !blockedDense(cell + W, g + gW)) {
+          const n = vA[g + gW];
+          if (!(vHere && n !== 0 && n !== v)) relax((cell + W) * 2 + 1, c + 1);
+        }
+      }
+    };
+    const expandState = dense ? expandDense : (c: number) => {
+      const cell = st >> 1;
+      const d = st & 1; // 0 = horizontal, 1 = vertical
+      const g = gcell(cell);
+      const hHere = foreign(grid.hSeg(g), v);
+      const vHere = foreign(grid.vSeg(g), v);
+      if (!hHere && !vHere && !blocked(cell, g)) relax(cell * 2 + (1 - d), c + BEND);
+      const cx = cell % W;
+      const cy = (cell - cx) / W;
+      for (let step = -1; step <= 1; step += 2) {
         const nx = d === 0 ? cx + step : cx;
         const ny = d === 1 ? cy + step : cy;
         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const ncell = ny * W + nx;
-        if (blocked[ncell]) continue;
-        if (d === 0 && hCover[cell] && hCover[ncell]) continue; // collinear overlap
-        if (d === 1 && vCover[cell] && vCover[ncell]) continue;
+        const ng = gcell(ncell);
+        if (blocked(ncell, ng)) continue;
+        if (d === 0 && hHere && foreign(grid.hSeg(ng), v)) continue; // collinear overlap
+        if (d === 1 && vHere && foreign(grid.vSeg(ng), v)) continue;
         relax(ncell * 2 + d, c + 1);
+      }
+    };
+    const start = () => {
+      for (const d of [0, 1]) {
+        dist[sI * 2 + d] = 0;
+        stamp[sI * 2 + d] = cur;
+        prev[sI * 2 + d] = -1;
+        push(0, sI * 2 + d);
+      }
+    };
+
+    if (!gridAstar) {
+      // The plain search (Dijkstra). A binary min-heap of (cost, state) as two parallel arrays (no pair objects):
+      // the same sift steps as a heap of pairs, so equal costs come out in the same order
+      heapC.length = 0;
+      heapS.length = 0;
+      const swap = (a: number, b: number) => {
+        const c = heapC[a];
+        heapC[a] = heapC[b];
+        heapC[b] = c;
+        const s = heapS[a];
+        heapS[a] = heapS[b];
+        heapS[b] = s;
+      };
+      push = (c: number, s: number) => {
+        heapC.push(c);
+        heapS.push(s);
+        let i = heapC.length - 1;
+        while (i > 0) {
+          const p = (i - 1) >> 1;
+          if (heapC[p] <= heapC[i]) break;
+          swap(p, i);
+          i = p;
+        }
+      };
+      let popC = 0;
+      let popS = 0;
+      const pop = () => {
+        popC = heapC[0];
+        popS = heapS[0];
+        const lastC = heapC.pop()!;
+        const lastS = heapS.pop()!;
+        const n = heapC.length;
+        if (n > 0) {
+          heapC[0] = lastC;
+          heapS[0] = lastS;
+          let i = 0;
+          for (;;) {
+            const l = 2 * i + 1;
+            const r = l + 1;
+            let m = i;
+            if (l < n && heapC[l] < heapC[m]) m = l;
+            if (r < n && heapC[r] < heapC[m]) m = r;
+            if (m === i) break;
+            swap(m, i);
+            i = m;
+          }
+        }
+      };
+      start();
+      while (heapC.length > 0) {
+        pop();
+        st = popS;
+        const c = popC;
+        if (c > distOf(st)) continue;
+        if (st >> 1 === eI) {
+          goal = st;
+          break;
+        }
+        expandState(c);
+      }
+    } else {
+      // A big circuit searches toward the goal (A*). The estimate is the cost of the rest of the way on an empty
+      // grid: the cells still to go, and a bend when the goal is off the current line or across the state's axis. It
+      // never overestimates and changes by at most a move's cost, so the route found costs the same as the plain
+      // search's, and a state's cost is final when it is taken. States are taken by cost + estimate from 16 lists
+      // in a ring (a move raises it by 0 to 8), each last in first out: among equally good states the newest, nearer
+      // the goal, comes first, so the search runs along the route instead of filling every state of equal worth.
+      const ex = eI % W;
+      const ey = (eI - ex) / W;
+      const est = (s: number): number => {
+        const cell = s >> 1;
+        const x = cell % W;
+        const dx = Math.abs(x - ex);
+        const dy = Math.abs((cell - x) / W - ey);
+        const turns = dx === 0 ? (dy === 0 || (s & 1) === 1 ? 0 : 1) : dy === 0 ? s & 1 : 1;
+        return dx + dy + BEND * turns;
+      };
+      bucketHead.fill(-1);
+      let f = 0;
+      let count = 0;
+      let pending = 0;
+      push = (c: number, s: number) => {
+        if (count === poolS.length) {
+          const ns = new Int32Array(count * 2);
+          ns.set(poolS);
+          poolS = ns;
+          const nn = new Int32Array(count * 2);
+          nn.set(poolNext);
+          poolNext = nn;
+        }
+        const b = (c + est(s)) & 15;
+        poolS[count] = s;
+        poolNext[count] = bucketHead[b];
+        bucketHead[b] = count++;
+        pending++;
+      };
+      start();
+      f = Math.min(est(sI * 2), est(sI * 2 + 1));
+      if (dense) {
+        // the same search with the moves and the estimate written out on the grid's arrays (its inner loop)
+        const add = (s: number, c: number, x: number, y: number, d: number) => {
+          if (stamp[s] === cur && dist[s] <= c) return;
+          dist[s] = c;
+          stamp[s] = cur;
+          prev[s] = st;
+          if (count === poolS.length) {
+            const ns = new Int32Array(count * 2);
+            ns.set(poolS);
+            poolS = ns;
+            const nn = new Int32Array(count * 2);
+            nn.set(poolNext);
+            poolNext = nn;
+          }
+          const dx = x > ex ? x - ex : ex - x;
+          const dy = y > ey ? y - ey : ey - y;
+          const turns = dx === 0 ? (dy === 0 || d === 1 ? 0 : 1) : dy === 0 ? d : 1;
+          const b = (c + dx + dy + BEND * turns) & 15;
+          poolS[count] = s;
+          poolNext[count] = bucketHead[b];
+          bucketHead[b] = count++;
+          pending++;
+        };
+        const free = (cell: number, g: number) => {
+          if (cell === sI || cell === eI) return true;
+          const p = pinA[g];
+          if (p !== 0 && p !== v) return false;
+          const k = cornerA[g];
+          if (k !== 0 && k !== v) return false;
+          return !(avoidBodies && bodyA[g] === 1);
+        };
+        while (pending > 0) {
+          let e = bucketHead[f & 15];
+          while (e < 0) e = bucketHead[++f & 15];
+          bucketHead[f & 15] = poolNext[e];
+          pending--;
+          st = poolS[e];
+          if (closed[st] === cur) continue;
+          closed[st] = cur;
+          const cell = st >> 1;
+          if (cell === eI) {
+            goal = st;
+            break;
+          }
+          const d = st & 1;
+          const c = dist[st];
+          const cx = cell % W;
+          const cy = (cell - cx) / W;
+          const g = gOff + cy * gW + cx;
+          const hc = hA[g];
+          const vc = vA[g];
+          const hHere = hc !== 0 && hc !== v;
+          const vHere = vc !== 0 && vc !== v;
+          if (!hHere && !vHere && free(cell, g)) add(cell * 2 + 1 - d, c + BEND, cx, cy, 1 - d);
+          if (d === 0) {
+            if (cx > 0 && free(cell - 1, g - 1)) {
+              const n = hA[g - 1];
+              if (!(hHere && n !== 0 && n !== v)) add((cell - 1) * 2, c + 1, cx - 1, cy, 0);
+            }
+            if (cx < W - 1 && free(cell + 1, g + 1)) {
+              const n = hA[g + 1];
+              if (!(hHere && n !== 0 && n !== v)) add((cell + 1) * 2, c + 1, cx + 1, cy, 0);
+            }
+          } else {
+            if (cy > 0 && free(cell - W, g - gW)) {
+              const n = vA[g - gW];
+              if (!(vHere && n !== 0 && n !== v)) add((cell - W) * 2 + 1, c + 1, cx, cy - 1, 1);
+            }
+            if (cy < H - 1 && free(cell + W, g + gW)) {
+              const n = vA[g + gW];
+              if (!(vHere && n !== 0 && n !== v)) add((cell + W) * 2 + 1, c + 1, cx, cy + 1, 1);
+            }
+          }
+        }
+      }
+      while (goal < 0 && pending > 0) {
+        let e = bucketHead[f & 15];
+        while (e < 0) e = bucketHead[++f & 15];
+        bucketHead[f & 15] = poolNext[e];
+        pending--;
+        st = poolS[e];
+        if (closed[st] === cur) continue;
+        closed[st] = cur;
+        if (st >> 1 === eI) {
+          goal = st;
+          break;
+        }
+        expandState(dist[st]);
       }
     }
     if (goal < 0) return null;
     const pts: WirePoint[] = [];
-    for (let st = goal; st >= 0; st = prev[st]) {
-      const cell = st >> 1;
+    for (let s = goal; s >= 0; s = prev[s]) {
+      const cell = s >> 1;
       const cx = cell % W;
       const cy = (cell - cx) / W;
       pts.push({ x: minX + cx * GRID_SIZE, y: minY + cy * GRID_SIZE });
@@ -1317,15 +1718,174 @@ const repairWiresNow = (
   const resetPass2 = () => {
     rawSegs.length = baseSegCount;
     placedNetSegs.length = basePlacedCount;
-    reindexSegs();
     netCorners.clear();
     baseCorners.forEach((v, k) => netCorners.set(k, v));
-    syncCornerNum();
+    fillGrid();
   };
 
   // Returns the items that needed the unsafe (collision-blind) fallback
+  // The paths tried before the grid search, best first (made one at a time: the first free one ends the list)
+  // `free(a, b)`: whether point b and the straight piece a -> b are free for the connection (isCandidatePathValid's
+  // tests of a path's corner and piece), to skip candidates that would fail on a shared leg
+  function* candidatesOf(
+    w: CircuitWire,
+    sPt: WirePoint,
+    ePt: WirePoint,
+    netId: string,
+    free?: (ax: number, ay: number, bx: number, by: number) => boolean
+  ): Generator<WirePoint[]> {
+    // 1. Straight line if aligned
+    if (sPt.x === ePt.x || sPt.y === ePt.y) {
+      yield [sPt, ePt];
+    }
+
+    // 2. Reuse existing vertical trunk X of the same net (for clean fan-outs)
+    for (const s of vertSegsOfNet.get(netId) ?? []) {
+      if (s.x0 > Math.min(sPt.x, ePt.x) && s.x0 < Math.max(sPt.x, ePt.x)) {
+        yield [sPt, { x: s.x0, y: sPt.y }, { x: s.x0, y: ePt.y }, ePt];
+      }
+    }
+
+    // 3. Explicit elbowX if present
+    if (w.elbowX !== undefined) {
+      const ex = snapTo10(w.elbowX);
+      yield [sPt, { x: ex, y: sPt.y }, { x: ex, y: ePt.y }, ePt];
+    }
+
+    // 4. L-shaped 2-segment paths (great for bottom/top pins like CLK, WE, B0..B3, C0..C7)
+    const toPinKey = `${ePt.x},${ePt.y}`;
+    const toPinObj = pinAtLoc.get(toPinKey);
+    let isTopBottomTarget = false;
+    if (toPinObj) {
+      const comp = compById.get(toPinObj.compId);
+      const pin = comp ? comp.inputs.find((p) => p.id === toPinObj.pinId) : undefined;
+      if (pin && comp && Math.abs(pin.x - comp.x) > 4) {
+        isTopBottomTarget = true;
+      }
+    }
+    if (isTopBottomTarget) {
+      yield [sPt, { x: ePt.x, y: sPt.y }, ePt];
+    }
+
+    // 5. Z-shaped 3-segment paths (H-V-H) spiraling outward from midpoint X
+    const baseMidX = snapTo10((sPt.x + ePt.x) / 2);
+    yield [sPt, { x: baseMidX, y: sPt.y }, { x: baseMidX, y: ePt.y }, ePt];
+    for (let d = GRID_SIZE; d <= 260; d += GRID_SIZE) {
+      const xRight = baseMidX + d;
+      const xLeft = baseMidX - d;
+      if (sPt.x < ePt.x) {
+        if (xRight < ePt.x) yield [sPt, { x: xRight, y: sPt.y }, { x: xRight, y: ePt.y }, ePt];
+        if (xLeft > sPt.x) yield [sPt, { x: xLeft, y: sPt.y }, { x: xLeft, y: ePt.y }, ePt];
+      } else {
+        yield [sPt, { x: xRight, y: sPt.y }, { x: xRight, y: ePt.y }, ePt];
+        yield [sPt, { x: xLeft, y: sPt.y }, { x: xLeft, y: ePt.y }, ePt];
+      }
+    }
+
+    // 6. L-shaped 2-segment paths (fallback)
+    yield [sPt, { x: ePt.x, y: sPt.y }, ePt];
+    yield [sPt, { x: sPt.x, y: ePt.y }, ePt];
+
+    // 7. N-shaped 3-segment paths (V-H-V) and 5-segment detours if horizontal exit is blocked
+    const baseMidY = snapTo10((sPt.y + ePt.y) / 2);
+    for (let dy = 0; dy <= 240; dy += GRID_SIZE) {
+      for (const sign of [1, -1]) {
+        const my = baseMidY + sign * dy;
+        yield [sPt, { x: sPt.x, y: my }, { x: ePt.x, y: my }, ePt];
+        for (const dx1 of [10, 20, 30, -10, -20]) {
+          // a detour whose legs are taken is skipped here (its check would fail on them)
+          const sx = sPt.x + dx1;
+          if (free && !(free(sPt.x, sPt.y, sx, sPt.y) && free(sx, sPt.y, sx, my))) continue;
+          for (const dx2 of [-10, -20, -30, 10, 20]) {
+            const ex = ePt.x + dx2;
+            if (free && !(free(ePt.x, ePt.y, ex, ePt.y) && free(ex, ePt.y, ex, my))) continue;
+            yield [
+              sPt,
+              { x: sPt.x + dx1, y: sPt.y },
+              { x: sPt.x + dx1, y: my },
+              { x: ePt.x + dx2, y: my },
+              { x: ePt.x + dx2, y: ePt.y },
+              ePt,
+            ];
+          }
+        }
+      }
+    }
+  }
+
+  const pieceMemo = new Map<number, boolean>();
+  // A route from a to b for a connection of net netId: the candidate paths, then the grid search (null: none free)
+  const routeBetween = (w: CircuitWire, a: WirePoint, b: WirePoint, netId: string, avoidBodies: boolean): WirePoint[] | null => {
+    pieceMemo.clear();
+    const v = netNo(netId) + 1;
+    const free = (ax: number, ay: number, bx: number, by: number): boolean => {
+      const i = grid.at(bx, by);
+      if (i >= 0 && (grid.blocked(i, v) || foreign(grid.hSeg(i), v) || foreign(grid.vSeg(i), v))) return false;
+      if (ax === bx && ay === by) return true;
+      return isPieceFree(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), v, avoidBodies, pieceMemo);
+    };
+    for (const cand of candidatesOf(w, a, b, netId, free)) {
+      if (isCandidatePathValid(cand, netId, avoidBodies, pieceMemo)) return cand;
+    }
+    const routed = gridRoute(a, b, netId, avoidBodies);
+    return routed && isCandidatePathValid(routed, netId, avoidBodies) ? routed : null;
+  };
+
+  // Net taps (big circuits only): a connection may start on a wire already routed for its net instead of at its far
+  // pin, at the point of that wire nearest to its other end, so a fan-out of hundreds (a clock, a register bit to its
+  // read gates) grows as a tree instead of a star of long wires from one pin. A tap is taken only on wires joined to
+  // the connection's own end (tapComp: the routed pieces' groups, by their ends), so every pin stays connected.
+  const tapSegs = new Map<string, { s: RoutedNetSeg; key: string }[]>();
+  const tapParent = new Map<string, string>();
+  const tapFind = (k: string): string => {
+    let r = k;
+    for (let n = tapParent.get(r); n !== undefined && n !== r; n = tapParent.get(r)) r = n;
+    for (let c = k; c !== r; ) {
+      const n = tapParent.get(c)!;
+      tapParent.set(c, r);
+      c = n;
+    }
+    return r;
+  };
+  const tapJoin = (a: string, b: string) => {
+    const ra = tapFind(a);
+    const rb = tapFind(b);
+    if (ra !== rb) tapParent.set(ra, rb);
+  };
+  const ptKey = (p: WirePoint) => `${p.x},${p.y}`;
+  // The point nearest to `to` on the routed wires of net netId joined to `from` (none: null), free of other nets
+  const nearestTap = (netId: string, from: WirePoint, to: WirePoint): { pt: WirePoint; d: number } | null => {
+    const list = tapSegs.get(netId);
+    if (!list) return null;
+    const root = tapFind(ptKey(from));
+    const v = netNo(netId) + 1;
+    let best: { pt: WirePoint; d: number } | null = null;
+    for (const { s: g, key } of list) {
+      const x = Math.min(Math.max(to.x, g.x0), g.x1);
+      const y = Math.min(Math.max(to.y, g.y0), g.y1);
+      const d = Math.abs(x - to.x) + Math.abs(y - to.y);
+      // (a wire over the end itself does not join it: a pin joins only the wires that end on it)
+      if (d === 0 || (best && d >= best.d)) continue;
+      if (tapFind(key) !== root) continue;
+      const i = grid.at(x, y);
+      if (i >= 0 && (grid.blocked(i, v) || foreign(grid.hSeg(i), v) || foreign(grid.vSeg(i), v))) continue;
+      best = { pt: { x, y }, d };
+    }
+    return best;
+  };
+
+  // the segment recordSeg placed last, as a tap of its net in the group of point key `key`
+  const addTapSeg = (netId: string, key: string) => {
+    const seg = placedNetSegs[placedNetSegs.length - 1];
+    const l = tapSegs.get(netId);
+    if (l) l.push({ s: seg, key });
+    else tapSegs.set(netId, [{ s: seg, key }]);
+  };
+
   const routePending = (order: typeof pendingItems): typeof pendingItems => {
   const unsafe: typeof pendingItems = [];
+  tapSegs.clear();
+  tapParent.clear();
   for (const item of order) {
     const { wire: w, sPt, ePt } = item;
     const netId = ufFind(item.netKey);
@@ -1335,97 +1895,30 @@ const repairWiresNow = (
     if (w.waypoints && w.waypoints.length > 0) {
       chosenPts = [sPt, ...w.waypoints.map(snapPt10), ePt];
     } else {
-      const candidates: WirePoint[][] = [];
-
-      // 1. Straight line if aligned
-      if (sPt.x === ePt.x || sPt.y === ePt.y) {
-        candidates.push([sPt, ePt]);
+      // A tap on the net's routed wires nearer than the connection's other end (big circuits)
+      let tap: { a: WirePoint; b: WirePoint } | null = null;
+      if (gridAstar) {
+        const direct = Math.abs(sPt.x - ePt.x) + Math.abs(sPt.y - ePt.y);
+        const toE = nearestTap(netId, sPt, ePt);
+        const toS = nearestTap(netId, ePt, sPt);
+        const t = toE && (!toS || toE.d <= toS.d) ? { a: toE.pt, b: ePt, d: toE.d } : toS ? { a: toS.pt, b: sPt, d: toS.d } : null;
+        if (t && t.d < direct) tap = t;
       }
-
-      // 2. Reuse existing vertical trunk X of the same net (for clean fan-outs)
-      for (const s of placedNetSegs) {
-        if (s.netId === netId && s.isVertical && s.x0 > Math.min(sPt.x, ePt.x) && s.x0 < Math.max(sPt.x, ePt.x)) {
-          candidates.push([sPt, { x: s.x0, y: sPt.y }, { x: s.x0, y: ePt.y }, ePt]);
-        }
-      }
-
-      // 3. Explicit elbowX if present
-      if (w.elbowX !== undefined) {
-        const ex = snapTo10(w.elbowX);
-        candidates.push([sPt, { x: ex, y: sPt.y }, { x: ex, y: ePt.y }, ePt]);
-      }
-
-      // 4. L-shaped 2-segment paths (great for bottom/top pins like CLK, WE, B0..B3, C0..C7)
-      const toPinKey = `${ePt.x},${ePt.y}`;
-      const toPinObj = pinAtLoc.get(toPinKey);
-      let isTopBottomTarget = false;
-      if (toPinObj) {
-        const comp = components.find((c) => c.id === toPinObj.compId);
-        const pin = comp ? comp.inputs.find((p) => p.id === toPinObj.pinId) : undefined;
-        if (pin && comp && Math.abs(pin.x - comp.x) > 4) {
-          isTopBottomTarget = true;
-        }
-      }
-      if (isTopBottomTarget) {
-        candidates.push([sPt, { x: ePt.x, y: sPt.y }, ePt]);
-      }
-
-      // 5. Z-shaped 3-segment paths (H-V-H) spiraling outward from midpoint X
-      const baseMidX = snapTo10((sPt.x + ePt.x) / 2);
-      candidates.push([sPt, { x: baseMidX, y: sPt.y }, { x: baseMidX, y: ePt.y }, ePt]);
-      for (let d = GRID_SIZE; d <= 260; d += GRID_SIZE) {
-        const xRight = baseMidX + d;
-        const xLeft = baseMidX - d;
-        if (sPt.x < ePt.x) {
-          if (xRight < ePt.x) candidates.push([sPt, { x: xRight, y: sPt.y }, { x: xRight, y: ePt.y }, ePt]);
-          if (xLeft > sPt.x) candidates.push([sPt, { x: xLeft, y: sPt.y }, { x: xLeft, y: ePt.y }, ePt]);
-        } else {
-          candidates.push([sPt, { x: xRight, y: sPt.y }, { x: xRight, y: ePt.y }, ePt]);
-          candidates.push([sPt, { x: xLeft, y: sPt.y }, { x: xLeft, y: ePt.y }, ePt]);
-        }
-      }
-
-      // 6. L-shaped 2-segment paths (fallback)
-      candidates.push([sPt, { x: ePt.x, y: sPt.y }, ePt]);
-      candidates.push([sPt, { x: sPt.x, y: ePt.y }, ePt]);
-
-      // 7. N-shaped 3-segment paths (V-H-V) and 5-segment detours if horizontal exit is blocked
-      const baseMidY = snapTo10((sPt.y + ePt.y) / 2);
-      for (let dy = 0; dy <= 240; dy += GRID_SIZE) {
-        for (const sign of [1, -1]) {
-          const my = baseMidY + sign * dy;
-          candidates.push([sPt, { x: sPt.x, y: my }, { x: ePt.x, y: my }, ePt]);
-          for (const dx1 of [10, 20, 30, -10, -20]) {
-            for (const dx2 of [-10, -20, -30, 10, 20]) {
-              candidates.push([
-                sPt,
-                { x: sPt.x + dx1, y: sPt.y },
-                { x: sPt.x + dx1, y: my },
-                { x: ePt.x + dx2, y: my },
-                { x: ePt.x + dx2, y: ePt.y },
-                ePt,
-              ]);
-            }
-          }
-        }
-      }
-
       // 8. Guaranteed fallback: bend-penalised grid search (Dijkstra) around every foreign pin,
       // foreign wire endpoint/corner and collinear foreign segment, so a re-routed connection never
       // short-circuits another net even in dense circuits. Component bodies are avoided first; only
       // when that is impossible (overlapping parts) may a wire cross a body.
       for (const avoidBodies of bodyRects.length > 0 ? [true, false] : [false]) {
-        for (const cand of candidates) {
-          if (isCandidatePathValid(cand, netId, avoidBodies)) {
-            chosenPts = cand;
-            break;
-          }
-        }
-        if (!chosenPts) {
-          const routed = gridRoute(sPt, ePt, netId, avoidBodies);
-          if (routed && isCandidatePathValid(routed, netId, avoidBodies)) chosenPts = routed;
-        }
+        if (tap) chosenPts = routeBetween(w, tap.a, tap.b, netId, avoidBodies);
+        if (!chosenPts) chosenPts = routeBetween(w, sPt, ePt, netId, avoidBodies);
         if (chosenPts) break;
+      }
+    }
+    if (gridAstar) {
+      tapJoin(ptKey(sPt), ptKey(ePt));
+      if (chosenPts) {
+        tapJoin(ptKey(chosenPts[0]), ptKey(sPt));
+        tapJoin(ptKey(chosenPts[chosenPts.length - 1]), ptKey(sPt));
       }
     }
 
@@ -1447,6 +1940,7 @@ const repairWiresNow = (
         if (cSeg) {
           rawSegs.push(cSeg);
           recordSeg(cSeg, netId);
+          if (gridAstar) addTapSeg(netId, ptKey(sPt));
         }
       });
     } else {
@@ -1465,6 +1959,7 @@ const repairWiresNow = (
       for (const cSeg of segsForWire) {
         rawSegs.push(cSeg);
         recordSeg(cSeg, netId);
+        if (gridAstar) addTapSeg(netId, ptKey(sPt));
       }
     }
   }
@@ -1482,14 +1977,15 @@ const repairWiresNow = (
     rawSegs.push(...s.segs);
     placedNetSegs.length = basePlacedCount;
     placedNetSegs.push(...s.placed);
-    reindexSegs();
     netCorners.clear();
     s.corners.forEach((v, k) => netCorners.set(k, v));
-    syncCornerNum();
+    fillGrid();
   };
-  // A big circuit (an imported RAM of hundreds of parts) takes seconds per pass: its grid search goes toward
-  // the goal (gridAstar). The retries stay as they are everywhere: stopping them early leaves more unsafe
-  // fallbacks, and those can join nets.
+  // A big circuit (an imported RAM of hundreds of parts, a gate-level sheet of thousands) searches toward the goal
+  // (gridAstar) and stops retrying at the first retry that leaves no fewer unsafe fallbacks than the best pass: on
+  // such sheets a retry seldom helps (the gate-level ALU: 33 unsafe on the first pass, 78 - 199 on the six retries)
+  // and each costs a whole pass. Elsewhere all six retries run: stopping them early leaves more unsafe fallbacks
+  // there, and those can join nets.
   const BIG = 300;
   gridAstar = pendingItems.length > BIG;
   let order = pendingItems;
@@ -1505,7 +2001,7 @@ const repairWiresNow = (
       if (unsafe.length < bestUnsafe) {
         bestUnsafe = unsafe.length;
         best = snapshotPass2();
-      }
+      } else if (gridAstar) break;
     }
     if (unsafe.length > bestUnsafe) restorePass2(best);
   }
@@ -1513,15 +2009,19 @@ const repairWiresNow = (
   if (rawSegs.length === 0) return [];
 
   // Step 1: Collect all split points from actual wire segment endpoints in rawSegs.
-  // A component pin only splits a passing wire if at least one wire segment actually
-  // terminated at that pin (preventing a wire passing over pin A on its way to pin B from shorting pin A).
-  const rawWireEndpoints = new Set<string>();
+  // A pin lying inside a wire's span joins it only through a segment of that span that ends at the pin (the wire was
+  // drawn to the pin): a wire that only crosses a pin, or a wire that ends at the pin across the span (a part moved so
+  // that its pin, with its own wire, lands on the middle of another net's wire), joins nothing. (Logisim-evolution
+  // splits a wire at any part end inside it; that joins nets the user never connected when a part is dragged.)
+  const rawVertEnds = new Set<string>();
+  const rawHorzEnds = new Set<string>();
   const allSplitPoints = new Map<string, WirePoint>();
   for (const s of rawSegs) {
     const k0 = `${s.x0},${s.y0}`;
     const k1 = `${s.x1},${s.y1}`;
-    rawWireEndpoints.add(k0);
-    rawWireEndpoints.add(k1);
+    const ends = s.isVertical ? rawVertEnds : rawHorzEnds;
+    ends.add(k0);
+    ends.add(k1);
     allSplitPoints.set(k0, { x: s.x0, y: s.y0 });
     allSplitPoints.set(k1, { x: s.x1, y: s.y1 });
   }
@@ -1583,19 +2083,24 @@ const repairWiresNow = (
 
   // Step 3: `doSplits` (doMergeSet & doSplits)
   // A vertical maximal span at x is split at y (y0 < y < y1) IF AND ONLY IF:
-  // - A component pin is at (x, y), OR
-  // - A horizontal segment has an endpoint at (x, y), OR
-  // - A horizontal segment passes through (x, y) AND (x, y) was an explicit endpoint in rawSegs!
-  // Wait: That last condition handles 4-way connected junctions! If (x, y) was an endpoint of a segment
-  // AND both a horizontal and vertical span pass through/touch (x, y), then (x, y) is a connected junction!
-  const horzTouchAt = (x: number, y: number): boolean => {
-    const hList = mergedHorz.filter((h) => h.y0 === y && x >= h.x0 && x <= h.x1);
-    return hList.length > 0;
-  };
-  const vertTouchAt = (x: number, y: number): boolean => {
-    const vList = mergedVert.filter((v) => v.x0 === x && y >= v.y0 && y <= v.y1);
-    return vList.length > 0;
-  };
+  // - a component pin is at (x, y) and a vertical segment of the span ends there (Step 1), OR
+  // - no pin is there, (x, y) was an endpoint in rawSegs and a horizontal span passes through or ends at (x, y)
+  //   (a T-junction or a 4-way junction the user drew). Horizontal spans likewise.
+  // the merged spans by line (a point meets only the spans on its own line)
+  const horzAtY = new Map<number, CanonicalSeg[]>();
+  for (const h of mergedHorz) {
+    const l = horzAtY.get(h.y0);
+    if (l) l.push(h);
+    else horzAtY.set(h.y0, [h]);
+  }
+  const vertAtX = new Map<number, CanonicalSeg[]>();
+  for (const v of mergedVert) {
+    const l = vertAtX.get(v.x0);
+    if (l) l.push(v);
+    else vertAtX.set(v.x0, [v]);
+  }
+  const horzTouchAt = (x: number, y: number): boolean => (horzAtY.get(y) ?? []).some((h) => x >= h.x0 && x <= h.x1);
+  const vertTouchAt = (x: number, y: number): boolean => (vertAtX.get(x) ?? []).some((v) => y >= v.y0 && y <= v.y1);
 
   const finalSegs: CanonicalSeg[] = [];
 
@@ -1603,8 +2108,8 @@ const repairWiresNow = (
     const splitYs = new Set<number>([v.y0, v.y1]);
     for (let y = v.y0 + GRID_SIZE; y < v.y1; y += GRID_SIZE) {
       const key = `${v.x0},${y}`;
-      if (pinAtLoc.has(key) && rawWireEndpoints.has(key)) {
-        splitYs.add(y);
+      if (pinAtLoc.has(key)) {
+        if (rawVertEnds.has(key)) splitYs.add(y);
       } else if (allSplitPoints.has(key) && horzTouchAt(v.x0, y)) {
         splitYs.add(y);
       }
@@ -1624,8 +2129,8 @@ const repairWiresNow = (
     const splitXs = new Set<number>([h.x0, h.x1]);
     for (let x = h.x0 + GRID_SIZE; x < h.x1; x += GRID_SIZE) {
       const key = `${x},${h.y0}`;
-      if (pinAtLoc.has(key) && rawWireEndpoints.has(key)) {
-        splitXs.add(x);
+      if (pinAtLoc.has(key)) {
+        if (rawHorzEnds.has(key)) splitXs.add(x);
       } else if (allSplitPoints.has(key) && vertTouchAt(x, h.y0)) {
         splitXs.add(x);
       }
@@ -1823,8 +2328,25 @@ export const rerouteWiresToRemappedPins = (
   rawWires: CircuitWire[],
   oldComps: CircuitComponentInstance[],
   newComps: CircuitComponentInstance[],
-  pinRemap: Map<string, string | null>
+  pinRemap: Map<string, string | null>,
+  opts?: RepairWiresOptions
 ): CircuitWire[] => {
+  if (opts?.keepPinWires) {
+    // the pin-to-pin wires of parts whose pins stay put stay as they are; the changed parts' ones are re-attached
+    const oldById = new Map(oldComps.map((c) => [c.id, c]));
+    const changedPins = new Set<string>();
+    for (const c of newComps) {
+      if (oldById.get(c.id) === c) continue;
+      for (const p of [...c.inputs, ...c.outputs]) changedPins.add(p.id);
+      const o = oldById.get(c.id);
+      if (o) for (const p of [...o.inputs, ...o.outputs]) changedPins.add(p.id);
+    }
+    const may = opts.keepPinWires;
+    const { kept, rest } = splitPinWires(rawWires, oldComps, (w) =>
+      !changedPins.has(w.fromPinId) && !changedPins.has(w.toPinId) && (may === true || may(w))
+    );
+    if (kept.length) return [...rerouteWiresToRemappedPins(rest, oldComps, newComps, pinRemap), ...kept];
+  }
   const keyOf = (pt: WirePoint) => `${pt.x},${pt.y}`;
   let wires = repairWires(rawWires, oldComps);
 
@@ -2004,9 +2526,15 @@ export const translateWiresForMovedComponents = (
   rawInitialWires: CircuitWire[],
   initialComps: CircuitComponentInstance[],
   movedCompDeltas: Map<string, { dx: number; dy: number }>,
-  selectedWireIds?: Set<string>
+  selectedWireIds?: Set<string>,
+  opts?: RepairWiresOptions
 ): CircuitWire[] => {
   if (movedCompDeltas.size === 0 || rawInitialWires.length === 0) return rawInitialWires;
+  if (opts?.keepPinWires) {
+    // pin-to-pin wires follow their pins by themselves: only the others move (and the final repair keeps them)
+    const { kept, rest } = splitPinWires(rawInitialWires, initialComps, opts.keepPinWires);
+    if (kept.length) return [...translateWiresForMovedComponents(rest, initialComps, movedCompDeltas, selectedWireIds), ...followPins(kept, initialComps, movedCompDeltas)];
+  }
 
   // Ensure all initial wires are normalized into straight segments with startPoint & endPoint
   const needsNormalize = rawInitialWires.some((w) => !w.startPoint || !w.endPoint || (w.waypoints && w.waypoints.length > 0));

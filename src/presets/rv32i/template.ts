@@ -52,7 +52,19 @@ export interface Rv32iTemplateOptions {
   expansionDriven?: readonly number[];
   /** The CPU clock's own rate in Hz (default: the toolbar's clock rate) */
   clockHz?: number;
+  /**
+   * Unit ICs in place of the RTL ones (the same ports: the gate-level ALU and register file, gates/), and the ICs they
+   * hold (the gate library), which the preset brings along
+   */
+  units?: { defs: Partial<Rv32iUnits>; library: readonly CustomSubcircuit[] };
+  /**
+   * The top level's word multiplexers (ALU A, ALU B, write back) as these ICs of the gate library in place of
+   * multiplexer parts: a 32-bit 2:1 (D0, D1, S) and a 32-bit 4:1 (D0 ... D3, S of 2 bits); an open input is a constant 0
+   */
+  glue?: { mux2: CustomSubcircuit; mux4: CustomSubcircuit };
 }
+
+type Rv32iUnits = ReturnType<typeof rv32iUnits>;
 
 export interface Rv32iTemplate {
   components: CircuitComponentInstance[];
@@ -75,7 +87,7 @@ export function buildRv32iTemplate(
   extend?: (s: Sheet, io: Rv32iTemplateIo) => void,
   options: Rv32iTemplateOptions = {},
 ): Rv32iTemplate {
-  const u = rv32iUnits();
+  const u: Rv32iUnits = { ...rv32iUnits(), ...options.units?.defs };
   const s = new Sheet('rv');
 
   // ---- clock, reset, halt ----
@@ -125,8 +137,17 @@ export function buildRv32iTemplate(
 
   // ---- execute ----
   s.col(5);
-  const aOp = s.mux(dec.out('ASEL'), 2, [r1, pcu.out('PC'), s.constant(0, 32), undefined], 32, 'ALU A');
-  const bOp = s.mux(dec.out('BSEL'), 1, [r2, imm.out('IMM')], 32, 'ALU B');
+  // a word multiplexer: a multiplexer part, or the gate library's IC (options.glue)
+  const wordMux = (sel: Pin, selBits: 1 | 2, ins: readonly (Pin | undefined)[], label: string, id: string): Pin => {
+    const glue = options.glue;
+    if (!glue) return s.mux(sel, selBits, ins, 32, label);
+    const ic = s.ic(selBits === 1 ? glue.mux2 : glue.mux4, label, id);
+    s.link(sel, ic.in('S'));
+    ins.forEach((p, i) => s.link(p ?? s.constant(0, 32), ic.in(`D${i}`)));
+    return ic.out('Y');
+  };
+  const aOp = wordMux(dec.out('ASEL'), 2, [r1, pcu.out('PC'), s.constant(0, 32), undefined], 'ALU A', 'alua');
+  const bOp = wordMux(dec.out('BSEL'), 1, [r2, imm.out('IMM')], 'ALU B', 'alub');
   s.col(6);
   const alu = s.ic(u.alu, 'ALU', 'alu');
   s.link(aOp, alu.in('A'));
@@ -200,12 +221,12 @@ export function buildRv32iTemplate(
   const ioRead = s.mux(exp.window, 1, [mmioRead, exp.read], 32, 'MMIO / EXP');
   const rdata = s.mux(bus.out('MMIOSEL'), 1, [[ram, 'd'], ioRead], 32, 'load source');
   s.link(rdata, lsu.in('RDATA'));
-  const wb = s.mux(dec.out('WBSEL'), 2, [aluY, lsu.out('LDATA'), pcu.out('PC4'), undefined], 32, 'write back');
+  const wb = wordMux(dec.out('WBSEL'), 2, [aluY, lsu.out('LDATA'), pcu.out('PC4'), undefined], 'write back', 'wb');
   s.link(wb, regs.in('WD'));
 
   if (extend) extend(s, { clk, rst, wdata, sel, mmioRead: mmioRead[0] });
   s.finish();
-  return { components: s.comps, wires: s.wires, subcircuits: Object.values(u) };
+  return { components: s.comps, wires: s.wires, subcircuits: [...(options.units?.library ?? []).filter((d) => !Object.values(u).includes(d)), ...Object.values(u)] };
 }
 
 /** The template's MMIO wiring (the "build it yourself" preset has the same) */

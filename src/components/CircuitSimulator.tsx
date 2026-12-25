@@ -19,6 +19,8 @@ import {
   type WirePoint,
   type WireDirection,
 } from '../utils/wiringEngine';
+// Edits leave an IC sheet's pin-to-pin wires as they are unless the edit is about them (wiringEngine keepPinWires)
+const KEEP_PIN_WIRES = { keepPinWires: true } as const;
 import { addLegacyReports, emptyLegacyReport, legacyMemoryNote, upgradeLegacyCircuit } from '../utils/legacyMemory';
 import { hasVideoImages, projectReplacer, projectReplacerWithoutImages, projectReviver } from '../utils/projectCodec';
 import {
@@ -30,6 +32,7 @@ import {
   type SimulationSettings,
 } from '../utils/simulationSettings';
 import { MAX_PART_DELAY, parseDelayInput, partDelayDefaults, withPartDelay } from '../utils/partDelay';
+import { moveJoinsNets } from '../utils/moveNetGuard';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { flushSync } from 'react-dom';
 import type {
@@ -247,10 +250,18 @@ const isKnownPart = (c: CircuitComponentInstance | null | undefined): c is Circu
   !!c && !!COMPONENT_CATALOG[c.type] && Array.isArray(c.inputs) && Array.isArray(c.outputs);
 
 /** Parts whose contents the hex editor opens */
+// The parts the scans below look for inside ICs (icMayHold: an IC that cannot hold one is not opened)
+const isTtlChipType = (type: string): boolean => !!ttlChipOf(type);
+const wakesOnClock = (type: string): boolean => !!getPart(type)?.wakeAt;
+const isToneGeneratorType = (type: string): boolean => type === 'toneGenerator';
+
 const HEX_EDITABLE_TYPES = new Set<ComponentType>(['ram', 'rom', 'dualRam']);
 /** What a user looks at and presses: a preset too big to show whole opens framed on these (frameCircuit) */
 const FRAMED_PART_TYPES = new Set<string>(['dotMatrix', 'rgbVideo', 'vgaMonitor', 'vgaText', 'graphics3d', 'tileSprite', 'terminal', 'tty', 'hexDigit', 'sevenSegment', 'sevenSegmentSmall', 'ledBar', 'led', 'ledSmall', 'rgbLed', 'pushbutton', 'pushbuttonSmall', 'joystick', 'buzzer', 'keyboard', 'asciiKeyboard']);
 const FRAMED_SCREEN_TYPES = new Set<string>(['dotMatrix', 'rgbVideo', 'vgaMonitor', 'vgaText', 'graphics3d', 'tileSprite', 'terminal']);
+/** Screens a chip on the RV32I console's expansion bus draws on: framed before the console's own (larger) screens, which
+ *  stay dark while a program works such a chip */
+const FRAMED_FIRST_SCREEN_TYPES = new Set<string>(['vgaMonitor', 'tileSprite', 'terminal']);
 
 // Dictionary keys of the timing modes (Aşama 7g-3, fast mode 7g-5d): menu item, its tooltip, status bar word
 const TIMING_KEYS: Record<SimulationSettings['timing'], { menu: string; menuTip: string; status: string }> = {
@@ -276,17 +287,20 @@ import { MEDIA_CONVERT_NAMESPACE } from '../mediaConvert';
 import { TerminalWindows, openTerminalFor, openTerminalWindow as openSerialTerminalWindow, TERMINAL_NAMESPACE } from '../terminal';
 import { MediaConvertDialog } from '../mediaConvert/ui/MediaConvertDialog';
 import { PREFERENCES_NAMESPACE, usePreference } from '../preferences';
-import { SimWorkerSession, noteInputRun, simWorkerAvailable } from '../simWorker/client';
+import { SimWorkerSession, noteInputRun, savedLists, simWorkerAvailable } from '../simWorker/client';
 import { PreferencesDialog } from '../preferences/ui/PreferencesDialog';
 import type { IsaModel } from '../isa';
 import { findRv32iTemplate, isRv32iReset, rv32iImageFromElf, withLoadedPagesRestored, withRv32iImage, type Rv32iImageResult } from '../rv32iProgram/load';
 import { RV32I_DEBUG_NAMESPACE, findPcProbe, hasRoleEntries, parseBreakpoints, probeWord, serializeBreakpoints, stepInstruction, watchPc, withDebugRole, type BreakWatch, type DebugRole } from '../rv32iDebug';
 import { DebuggerWindow as Rv32iDebuggerWindow } from '../rv32iDebug/ui/DebuggerWindow';
 import { DebugRoleBadge, DebugRoleItems, DebugRoleMenu } from '../rv32iDebug/ui/RoleMenu';
+import { ToolboxIcon } from './icons/toolboxIcons';
 import { DesktopLeftToolbox, type DesktopToolboxActions } from './DesktopLeftToolbox';
 import { DesktopRibbon, type DesktopRibbonActions } from './DesktopRibbon';
+import { AttrSelect } from './AttrSelect';
 import { ClockRateSelect } from './ClockRateSelect';
 import { ClockBudget } from './clockBudget';
+import { icMayHold } from '../utils/icContents';
 import {
   runCircuitTestbench,
   generateExhaustiveTestVector,
@@ -682,6 +696,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   // Zoom & Pan Viewport State (Canvas Navigation)
   const [zoom, setZoom] = useState<number>(1);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  /** Each sheet's zoom and pan while another one is shown (this session only: not saved with the project) */
+  const sheetViewsRef = useRef(new Map<string, { zoom: number; pan: { x: number; y: number } }>());
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [canvasMode, setCanvasMode] = useState<'select' | 'pan'>('select');
   const panStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -939,7 +955,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   // into its running circuit as an input (simWorker/client.ts noteInputRun)
   const runInputSim = (prev: CircuitComponentInstance[], comps: CircuitComponentInstance[], ws: CircuitWire[]) => {
     const sim = runSim(comps, ws);
-    noteInputRun({ components: prev, wires: ws }, { components: sim.components, wires: sim.wires });
+    noteInputRun({ components: prev, wires: ws }, comps, { components: sim.components, wires: sim.wires });
     return sim;
   };
   const runSimRecorded = (comps: CircuitComponentInstance[], ws: CircuitWire[]) => {
@@ -997,7 +1013,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   // Preset Shelf Filter & Collapsible State
   const [isPresetsExpanded, setIsPresetsExpanded] = useState<boolean>(false);
   const [presetSearchQuery, setPresetSearchQuery] = useState<string>('');
-  const [presetFilter, setPresetFilter] = useState<'all' | 'arithmetic' | 'basic' | 'sequential' | 'bus' | 'music_graphics' | 'processor'>('all');
+  const [presetFilter, setPresetFilter] = useState<'all' | 'arithmetic' | 'basic' | 'sequential' | 'bus' | 'music_graphics' | 'processor' | 'gate_level'>('all');
 
   // Grid Snap State (10px grid snapping toggle)
   const [snapToGrid, setSnapToGrid] = useState<boolean>(true);
@@ -1155,9 +1171,11 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   );
 
   // Put a circuit on the canvas the way every edit does: wire repair + simulation.
-  // Synthesised, imported or pasted wires are pin-to-pin connections that still need routing.
+  // Synthesised, imported or pasted wires are pin-to-pin connections that still need routing; the sheet's own ones
+  // (an IC sheet's generated wires) stay as they are.
   const commitCircuit = (nextComps: CircuitComponentInstance[], nextWires: CircuitWire[]) => {
-    const repaired = repairWires(nextWires, nextComps);
+    const own = new Set(wires);
+    const repaired = repairWires(nextWires, nextComps, { keepPinWires: (w) => own.has(w) });
     const sim = runSim(nextComps, repaired);
     setComponents(sim.components);
     setWires(sim.wires);
@@ -1384,6 +1402,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         }
       );
       simWorkerSessionRef.current = session;
+      // (the page's phase record: one object for the whole life of the page, kept up to date in place)
+      const pagePhases = clockPhaseRef.current;
       let shown = requestAnimationFrame(function show(now) {
         shown = requestAnimationFrame(show);
         session.frame({ components: shownComponentsRef.current, wires: wiresRef.current }, now);
@@ -1392,6 +1412,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         cancelAnimationFrame(shown);
         simWorkerSessionRef.current = null;
         session.end();
+        // The next run (here or in the worker) goes on from the phases of the circuit shown, not from the start's
+        if (session.phases) Object.assign(pagePhases, session.phases);
         noteClockLag(null);
       };
     }
@@ -1653,7 +1675,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         const chip = ttlChipOf(c.type);
         const t = chip ? ttlNextDeadline(chip, c.state.ttlSeq) : undefined;
         if (t !== undefined && t < soonest) soonest = t;
-        if (c.state.subcircuitInternal) scan(c.state.subcircuitInternal.components);
+        if (c.state.subcircuitInternal && icMayHold(c, isTtlChipType)) scan(c.state.subcircuitInternal.components);
       }
     };
     scan(components);
@@ -1691,7 +1713,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       for (const c of list) {
         const t = getPart(c.type)?.wakeAt?.(c, top, now);
         if (t !== undefined && t < soonest) soonest = t;
-        if (c.state.subcircuitInternal) scan(c.state.subcircuitInternal.components, false);
+        if (c.state.subcircuitInternal && icMayHold(c, wakesOnClock)) scan(c.state.subcircuitInternal.components, false);
       }
     };
     scan(components, true);
@@ -1753,7 +1775,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
           const refreshedComps = known(data.components).map((c: CircuitComponentInstance) =>
             updatePinPositions({ ...c, x: snapTo10(c.x), y: snapTo10(c.y) })
           );
-          const repaired = repairWires(data.wires || [], refreshedComps);
+          // (an IC sheet saved with its generated pin-to-pin wires comes back as it was saved)
+          const repaired = repairWires(data.wires || [], refreshedComps, KEEP_PIN_WIRES);
           applySimSettings(readSimulationSettings(data.simulation));
           setClockHz(readClockHz(data.clockHz));
           setRv32iProgram(parseRv32iProgram(data.rv32iProgram));
@@ -1859,7 +1882,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       }
       // the board mappings of the sheets that still exist (FPGA map dialog, .circ boardmap)
       const fpga = readSheetMappings(snap.fpgaMappings, snap.sheets.map((s) => s.id));
-      const data = { ...snap, fpgaMappings: fpga, timestamp: Date.now() };
+      // (while the worker runs the clock: the last snapshot whose ICs' insides are of its time)
+      const data = { ...snap, ...savedLists({ components: snap.components, wires: snap.wires }), fpgaMappings: fpga, timestamp: Date.now() };
       const quota = (err: unknown) =>
         err instanceof DOMException && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED');
       try {
@@ -1987,11 +2011,15 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   // Attribute panel: one attribute value for the given parts (all of one type) in one undo step. Wires on
   // pins that moved follow them (a removed pin leaves an open wire end); a state-only change keeps the wires.
   const handleApplyAttribute = (def: AttrDef, value: AttrValue, targetIds: string[]) => {
-    const base = def.canonicalWires ? repairWires(wires, components) : wires;
+    // (wires of the parts edited made canonical when the attribute reads them; the sheet's other pin-to-pin wires stay)
+    const targetPins = new Set(components.filter((c) => targetIds.includes(c.id)).flatMap((c) => [...c.inputs, ...c.outputs].map((p) => p.id)));
+    const base = def.canonicalWires
+      ? repairWires(wires, components, { keepPinWires: (w) => !targetPins.has(w.fromPinId) && !targetPins.has(w.toPinId) })
+      : wires;
     const res = applyAttribute(def, value, components, targetIds, base);
     if (!res) return;
     recordHistory();
-    const nextWires = res.rewire ? rerouteWiresToRemappedPins(base, components, res.comps, res.remap) : base;
+    const nextWires = res.rewire ? rerouteWiresToRemappedPins(base, components, res.comps, res.remap, KEEP_PIN_WIRES) : base;
     const sim = runSim(res.comps, nextWires);
     setComponents(sim.components);
     setWires(sim.wires);
@@ -2583,7 +2611,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       // whole circuit, run for every clock batch
       const sounding = (list: CircuitComponentInstance[]): boolean =>
         list.some((c) =>
-          c.type === 'toneGenerator' ? toneGeneratorSounding(c) : c.type === 'subcircuit' && !!c.state.subcircuitInternal && sounding(c.state.subcircuitInternal.components)
+          c.type === 'toneGenerator' ? toneGeneratorSounding(c) : c.type === 'subcircuit' && !!c.state.subcircuitInternal && icMayHold(c, isToneGeneratorType) && sounding(c.state.subcircuitInternal.components)
         );
       const reached = sounding(components) ? partsReachedFrom(components, wires, fast) : new Set<string>();
       const walk = (list: CircuitComponentInstance[], path: string, silent: boolean) => {
@@ -2597,7 +2625,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
             const g = getToneGeneratorConfig(c);
             const st = c.state;
             want.set(path + c.id, { key: [st.buzzerHz, st.buzzerVol, st.buzzerPw, g.wave, g.channel, g.smoothLevel, g.smoothWidth].join('|'), comp: c });
-          } else if (c.type === 'subcircuit' && c.state.subcircuitInternal) {
+          } else if (c.type === 'subcircuit' && c.state.subcircuitInternal && icMayHold(c, isToneGeneratorType)) {
             walk(c.state.subcircuitInternal.components, `${path}${c.id}/`, silent || (path === '' && reached.has(c.id)));
           }
         }
@@ -2908,7 +2936,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               initialWires,
               initialComps,
               movedCompDeltas,
-              new Set(selectedWireIds)
+              new Set(selectedWireIds),
+              KEEP_PIN_WIRES
             );
             setWires(translatedWires);
           }
@@ -2971,7 +3000,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         // History must hold the state from before the drag (the live state is already moved)
         if (segStart) recordHistory(segStart.components, segStart.wires);
         else recordHistory();
-        const repaired = repairWires(finalWires, components);
+        const repaired = repairWires(finalWires, components, KEEP_PIN_WIRES);
         const sim = runSim(components, repaired);
         setComponents(sim.components);
         setWires(sim.wires);
@@ -2985,7 +3014,6 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       if (didMove && dragStartSnapshotRef.current) {
         const initialComps = dragStartSnapshotRef.current.components;
         const initialWires = dragStartSnapshotRef.current.wires;
-        recordHistory(initialComps, initialWires);
 
         const finalCoords = pendingDragCoordsRef.current || getCanvasCoords(e);
         const offsets = dragGroupOffsetsRef.current;
@@ -3003,16 +3031,24 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
 
         const translatedWires =
           initialWires.length > 0 && movedCompDeltas.size > 0
-            ? translateWiresForMovedComponents(initialWires, initialComps, movedCompDeltas, new Set(selectedWireIds))
+            ? translateWiresForMovedComponents(initialWires, initialComps, movedCompDeltas, new Set(selectedWireIds), KEEP_PIN_WIRES)
             : initialWires;
 
-        const repaired = repairWires(translatedWires, finalComps);
-        const sim = runSim(finalComps, repaired);
-        setComponents(sim.components);
-        setWires(sim.wires);
+        const repaired = repairWires(translatedWires, finalComps, KEEP_PIN_WIRES);
+        if (moveJoinsNets({ components: initialComps, wires: initialWires }, { components: finalComps, wires: repaired }, new Set(movedCompDeltas.keys()))) {
+          // No route keeps the moved pins off the nets they landed on: the parts stay where they were
+          setComponents(initialComps);
+          setWires(initialWires);
+          showToast(tc('toast.moveWouldJoinNets'));
+        } else {
+          recordHistory(initialComps, initialWires);
+          const sim = runSim(finalComps, repaired);
+          setComponents(sim.components);
+          setWires(sim.wires);
+        }
       } else {
         setWires((prev) => {
-          const repaired = repairWires(prev, components);
+          const repaired = repairWires(prev, components, KEEP_PIN_WIRES);
           const sim = runSim(components, repaired);
           setComponents(sim.components);
           return sim.wires;
@@ -3129,8 +3165,11 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   };
 
   // Frame a freshly opened circuit: all of it when it fits at a readable zoom, otherwise the parts a user looks at
-  // and presses (screens, digits, LEDs, buttons, joystick), so a game device opens on its screen and keys
-  const frameCircuit = (comps: readonly CircuitComponentInstance[]) => {
+  // and presses (screens, digits, LEDs, buttons, joystick), so a game device opens on its screen and keys (and a console
+  // with a chip on its bus on that chip's screen)
+  // (`wires`: their waypoints count as part of the circuit, so lanes a generator laid out above or below every part,
+  // as on the gate-level IC sheets, are not cut off at the edge)
+  const frameCircuit = (comps: readonly CircuitComponentInstance[], wires: readonly CircuitWire[] = []) => {
     const el = canvasContainerRef.current;
     if (!el || comps.length === 0) return;
     const vw = el.clientWidth;
@@ -3149,10 +3188,16 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
     // Too big to show whole at 60 %: the largest screen and the parts a user faces around it (its digits, LEDs, keys;
     // a reset key next to the CPU far away stays out), or those parts anywhere when there is no screen
     let box = boxOf(comps);
+    for (const w of wires) {
+      for (const p of w.waypoints ?? []) {
+        box = { x0: Math.min(box.x0, p.x - 40), y0: Math.min(box.y0, p.y - 40), x1: Math.max(box.x1, p.x + 40), y1: Math.max(box.y1, p.y + 40) };
+      }
+    }
     if (zoomFor(box) < 0.6) {
       const facing = comps.filter((c) => FRAMED_PART_TYPES.has(c.type));
       const area = (c: CircuitComponentInstance) => { const { width, height } = getComponentSize(c); return width * height; };
-      const screen = facing.filter((c) => FRAMED_SCREEN_TYPES.has(c.type)).sort((a, b) => area(b) - area(a))[0];
+      const rank = (c: CircuitComponentInstance) => (FRAMED_FIRST_SCREEN_TYPES.has(c.type) ? 0 : 1);
+      const screen = facing.filter((c) => FRAMED_SCREEN_TYPES.has(c.type)).sort((a, b) => rank(a) - rank(b) || area(b) - area(a))[0];
       if (screen) {
         const s = boxOf([screen]);
         const reach = Math.max(500, 1.5 * Math.max(s.x1 - s.x0, s.y1 - s.y0));
@@ -3312,8 +3357,10 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   };
 
   const handleExportJSON = () => {
+    // (while the worker runs the clock: the last snapshot whose ICs' insides are of its time)
+    const saved = savedLists({ components, wires });
     const updatedSheets = sheets.map((s) =>
-      s.id === activeSheetId ? { ...s, components, wires, annotations } : s
+      s.id === activeSheetId ? { ...s, components: saved.components, wires: saved.wires, annotations } : s
     );
     const data = {
       version: '2.0',
@@ -3321,8 +3368,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       exportedAt: new Date().toISOString(),
       activeSheetId,
       sheets: updatedSheets,
-      components,
-      wires,
+      components: saved.components,
+      wires: saved.wires,
       annotations,
       // FPGA board mapping of each sheet (by sheet id)
       fpgaMappings: readSheetMappings(fpgaMappings, updatedSheets.map((s) => s.id)),
@@ -3712,6 +3759,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
             return { ...up, components: up.components.map(updatePinPositions) };
           });
           setSheets(loadedSheets);
+          sheetViewsRef.current.clear();
           setFpgaMappings(readSheetMappings(json.fpgaMappings, loadedSheets.map((s) => s.id)));
           applySimSettings(readSimulationSettings(json.simulation));
           setClockHz(readClockHz(json.clockHz));
@@ -3745,6 +3793,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
             wires: sim.wires,
           };
           setSheets([defaultSheet]);
+          sheetViewsRef.current.clear();
           setFpgaMappings({});
           setActiveSheetId('sheet_1');
           setComponents(sim.components);
@@ -3835,10 +3884,15 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   };
 
   // Switch Active Circuit Sheet
-  const handleSwitchSheet = (targetSheetId: string) => {
+  // `added`: a sheet added in this same event (not in `sheets` yet: an IC opened for the first time)
+  const handleSwitchSheet = (targetSheetId: string, added?: CircuitSheet) => {
     if (targetSheetId === activeSheetId) return;
-    const target = sheets.find((s) => s.id === targetSheetId);
+    const target = added?.id === targetSheetId ? added : sheets.find((s) => s.id === targetSheetId);
     if (!target) return;
+    // The view goes with its sheet: the one left keeps its zoom and pan, the one opened gets back its own or, opened
+    // for the first time (an IC's sheet), is framed on its parts as a circuit is on open
+    sheetViewsRef.current.set(activeSheetId, { zoom, pan: panOffset });
+    const view = sheetViewsRef.current.get(targetSheetId);
 
     // Persist current active sheet before switching
     setSheets((prev) =>
@@ -3850,6 +3904,10 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
     const sim = runSim(refreshedComps, target.wires);
     setComponents(sim.components);
     setWires(sim.wires);
+    if (view) {
+      setZoom(view.zoom);
+      setPanOffset(view.pan);
+    } else requestAnimationFrame(() => frameCircuit(sim.components, sim.wires));
     // Notes belong to their sheet (otherwise the sync effect would copy this sheet's notes onto the target)
     setAnnotations(target.annotations || []);
     setSelectedAnnotationId(null);
@@ -4257,7 +4315,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         candidateWires = [...prev, ...addedWires];
       }
 
-      const repaired = repairWires(candidateWires, components);
+      const repaired = repairWires(candidateWires, components, KEEP_PIN_WIRES);
       const sim = runSim(components, repaired);
       setComponents(sim.components);
       return sim.wires;
@@ -4414,7 +4472,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       const remainingComps = components.filter((c) => !compIdsToDelete.has(c.id));
       const remainingWires = wires.filter((w) => !wireIdsToDelete.has(w.id));
 
-      const repaired = repairWires(remainingWires, remainingComps);
+      const repaired = repairWires(remainingWires, remainingComps, KEEP_PIN_WIRES);
       const sim = runSim(remainingComps, repaired);
       setComponents(sim.components);
       setWires(sim.wires);
@@ -4446,7 +4504,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
       }
     }
 
-    const rerouted = rerouteWiresToRemappedPins(wires, components, rotatedComps, pinRemap);
+    const rerouted = rerouteWiresToRemappedPins(wires, components, rotatedComps, pinRemap, KEEP_PIN_WIRES);
     const sim = runSim(rotatedComps, rerouted);
     setComponents(sim.components);
     setWires(sim.wires);
@@ -4635,7 +4693,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
             wires: dropped > 0 ? repairWires(subDef.wires, parts) : subDef.wires,
           };
           setSheets((prev) => [...prev, newSheet]);
-          handleSwitchSheet(newSheet.id);
+          handleSwitchSheet(newSheet.id, newSheet);
           showToast(tc('toast.enteredIc', { name: subDef.name, code: subDef.chipCode || 'IC' }) + (dropped > 0 ? tc('toast.enteredIcDropped', { dropped }) : ''));
           return;
         }
@@ -4961,7 +5019,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                 }
                 return c;
               });
-              const sim = runSim(updated, wires);
+              const sim = runInputSim(prev, updated, wires);
               setWires(sim.wires);
               return sim.components;
             });
@@ -5242,6 +5300,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
     const sim = runSim(refreshedComps, repaired);
     setComponents(sim.components);
     setWires(sim.wires);
+    // (views kept for other sheets belonged to the circuit before)
+    sheetViewsRef.current.clear();
     requestAnimationFrame(() => frameCircuit(sim.components));
     // The old circuit's notes would float over the preset (undo brings them back with the old circuit)
     setAnnotations([]);
@@ -5262,7 +5322,11 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               ? 'toast.tileSpriteLoaded'
               : preset.id.startsWith('vga_')
               ? 'toast.vgaLoaded'
-              : 'toast.musicLoaded';
+              : presetId.includes('chiptune') || preset.components.some((c) => c.type === 'buzzer')
+              ? 'toast.musicLoaded'
+              : clkComp
+              ? 'toast.exampleRunning'
+              : 'toast.exampleLoaded'; // no clock (the dot matrix): no clock rate to name
       showToast(tc(toastKey, { targetHz }));
     }
   };
@@ -5808,6 +5872,13 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
   // running clock (new component objects every tick) reuses the last result
   const hudExpressionsCacheRef = useRef<{ key: string; value: { [outputName: string]: string } }>({ key: '', value: {} });
   const hudExpressions = useMemo(() => {
+    // (no input variable: no expression, and no key of the whole circuit built a frame)
+    const cache = hudExpressionsCacheRef.current;
+    if (!components.some(isInputVariable)) {
+      if (cache.key !== '') cache.value = {};
+      cache.key = '';
+      return cache.value;
+    }
     const pinKey = (p: { id: string; x: number; y: number }) => `${p.id}@${Math.round(p.x)},${Math.round(p.y)}`;
     const key = [
       ...components.map((c) => `${c.id}|${c.type}|${c.label}|${c.inputs.map(pinKey).join(',')}|${c.outputs.map(pinKey).join(',')}`),
@@ -5818,12 +5889,9 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
           }`
       ),
     ].join(';');
-    const cache = hudExpressionsCacheRef.current;
     if (cache.key !== key) {
       cache.key = key;
-      cache.value = components.some(isInputVariable)
-        ? generateBooleanExpressions(components, wires)
-        : {};
+      cache.value = generateBooleanExpressions(components, wires);
     }
     return cache.value;
   }, [components, wires]);
@@ -6896,13 +6964,14 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                   {/* Category Pills */}
                   <div className="flex flex-wrap gap-1.5 w-full sm:w-auto">
                     {[
-                      { id: 'all', label: tc('web.filterAll'), icon: '🌟' },
-                      { id: 'arithmetic', label: tc('webcat.arithmetic'), icon: '🧮' },
-                      { id: 'sequential', label: tc('gallery.catSequential'), icon: '⚙️' },
-                      { id: 'basic', label: tc('gallery.catBasic'), icon: '🔌' },
-                      { id: 'bus', label: tc('gallery.catBus'), icon: '🚌' },
-                      { id: 'music_graphics', label: tc('gallery.catMedia'), icon: '🎮' },
-                      { id: 'processor', label: tc('gallery.catProcessor'), icon: '🖥️' },
+                      { id: 'all', label: tc('web.filterAll'), icon: 'examples' },
+                      { id: 'arithmetic', label: tc('webcat.arithmetic'), icon: 'arithmetic' },
+                      { id: 'sequential', label: tc('gallery.catSequential'), icon: 'memory' },
+                      { id: 'basic', label: tc('gallery.catBasic'), icon: 'gates' },
+                      { id: 'bus', label: tc('gallery.catBus'), icon: 'bus' },
+                      { id: 'music_graphics', label: tc('gallery.catMedia'), icon: 'displays' },
+                      { id: 'processor', label: tc('gallery.catProcessor'), icon: 'soc' },
+                      { id: 'gate_level', label: tc('gallery.catGateLevel'), icon: 'gatelevel' },
                     ].map((cat) => {
                       const isActive = presetFilterCat === cat.id;
                       const count = cat.id === 'all'
@@ -6920,7 +6989,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                               : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
                           }`}
                         >
-                          <span>{cat.icon}</span>
+                          <ToolboxIcon id={cat.icon} className="w-3.5 h-3.5 shrink-0" />
                           <span>{cat.label}</span>
                           <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
                             isActive ? 'bg-white/20 text-white' : isDark ? 'bg-slate-900 text-slate-400' : 'bg-slate-100 text-slate-600'
@@ -6995,6 +7064,8 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                                 ? 'bg-indigo-500/15 text-indigo-500'
                                 : preset.category === 'processor'
                                 ? 'bg-orange-500/15 text-orange-500'
+                                : preset.category === 'gate_level'
+                                ? 'bg-teal-500/15 text-teal-500'
                                 : 'bg-emerald-500/15 text-emerald-500'
                             }`}>
                               {preset.category}
@@ -7239,6 +7310,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                     { id: 'sequential' as const, label: tc('web.filterSequential') },
                     { id: 'bus' as const, label: tc('web.filterBus') },
                     { id: 'processor' as const, label: tc('web.filterProcessor') },
+                    { id: 'gate_level' as const, label: tc('web.filterGateLevel') },
                   ].map((f) => (
                     <button
                       key={f.id}
@@ -8217,6 +8289,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
                 <div
                   key={sheet.id}
                   data-sheet-tab={sheet.id}
+                  data-sheet-active={isActive}
                   onClick={() => !isEditing && handleSwitchSheet(sheet.id)}
                   className={`group flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all border ${
                     isActive
@@ -8350,6 +8423,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
         {/* Interactive SVG Canvas */}
         <div
           ref={canvasContainerRefCb}
+          data-canvas-container
           onDragOver={(e) => e.preventDefault()}
           onDrop={handleCanvasDrop}
           className={`relative flex-1 w-full h-full min-h-0 overflow-hidden select-none transition-colors ${
@@ -9254,20 +9328,14 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
               switch (def.kind) {
                 case 'select':
                   return (
-                    <select
-                      value={common === undefined ? '' : String(common)}
-                      onChange={(e) => {
-                        const opt = options.find((o) => String(o.value) === e.target.value);
-                        if (opt) handleApplyAttribute(def, opt.value, ids);
-                      }}
+                    <AttrSelect
+                      key={ids.join('|')}
+                      def={def}
+                      options={options}
+                      common={common}
+                      apply={(v) => handleApplyAttribute(def, v, ids)}
                       className={fieldCls}
-                      title={def.title}
-                    >
-                      {common === undefined && <option value="" disabled>—</option>}
-                      {options.map((o) => (
-                        <option key={String(o.value)} value={String(o.value)}>{o.label}</option>
-                      ))}
-                    </select>
+                    />
                   );
                 case 'buttons':
                   return (
@@ -12617,7 +12685,7 @@ export const LogicCircuitSimulator: React.FC<LogicCircuitSimulatorProps> = ({ de
 
       {/* Floating Action Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 text-white text-xs font-bold px-4 py-2.5 rounded-2xl shadow-2xl backdrop-blur-md border border-slate-700 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150">
+        <div data-toast className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 text-white text-xs font-bold px-4 py-2.5 rounded-2xl shadow-2xl backdrop-blur-md border border-slate-700 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150">
           <Check className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastMessage}</span>
         </div>
