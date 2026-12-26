@@ -14,6 +14,7 @@ app, so the programs you build with them are yours.
 | `uart.h` | The UART on the expansion bus (the RV32I + UART Terminal preset, slot 0): `uart_putc`, `uart_getc`, `uart_poll`, `uart_flush`, `uart_puts`, `uart_gets`, and, included before `lds.h`, `putchar` / `printf` on the UART and `getchar`. |
 | `vga_text.h` | The VGA text controller on the expansion bus (the RV32I + VGA Text preset, slots 4-7): `vga_put`, `vga_print`, `vga_print_uint`, `vga_clear`, `vga_clear_row`, `vga_scroll`, `vga_cursor`, `vga_cursor_style`, the 16 colours. |
 | `tilesprite.h` | The tile and sprite graphics processor on the expansion bus (the RV32I + Tile & Sprite preset, slot 2): `ts_poke`, `ts_peek`, `ts_write`, `ts_fill`, `ts_color`, `ts_palette`, `ts_tile`, `ts_map`, `ts_sprite`, `ts_sprite_move`, `ts_scroll`, `ts_frame`, `ts_wait_frame`, `ts_wait_vblank`. |
+| `lds_task.h` | A cooperative scheduler (a tiny RTOS, pure RV32I): `task_create`, `task_yield`, `task_yield_after`, `task_sleep_cycles`, `task_sleep_ms`, `task_sleep_until`, `task_exit`, `task_kill`, `task_run`, `task_self`, `task_next`, `task_info`, `task_state_name`, `task_switches`, `task_uptime`. See [Tasks](#tasks-lds_taskh) below. |
 | `string.h` | Declarations of the memory and string functions in `lds-rt.c`. |
 | `new`, `initializer_list`, `utility` | The few C++ library headers a freestanding program needs: placement `new` (and `std::launder`), `std::initializer_list`, and `std::move`, `std::forward`, `std::swap`. |
 | `build.json` | The compiler flags. The app and the tests both read this file. |
@@ -88,9 +89,137 @@ What does not work: exceptions (`throw`, `try`), RTTI (`dynamic_cast`, `typeid`)
 standard library (`std::vector`, `std::string`, `std::function`, `<iostream>`, `<algorithm>`, ...). `<cstdint>` and
 `<cstddef>` are not there either; include `<stdint.h>` and `<stddef.h>`.
 
+## Tasks (`lds_task.h`)
+
+`lds_task.h` runs several C functions side by side, each with a stack of its own, on any RV32I core: no interrupts,
+no CSRs and no timer hardware, only the CYCLES register. It is cooperative: a task runs until it gives the processor
+up, and then the next ready task runs, round robin. The "Mini RTOS" sample (C / C++ program window, for the RV32I +
+UART Terminal preset) is a shell on the UART beside four other tasks.
+
+```c
+#include "uart.h"      /* before lds_task.h when printf should go to the UART */
+#include "lds_task.h"
+
+static unsigned int blink_stack[96];   /* static: there is no heap */
+
+static void blink(void *arg) {
+  unsigned int t = cycles();
+  for (unsigned int on = 1;; on ^= 1) {
+    out(on);
+    t += LDS_TASK_HZ / 2;               /* half a second */
+    task_sleep_until(t);
+  }
+}
+
+int main(void) {
+  task_create(blink, 0, blink_stack, sizeof blink_stack, "blink");
+  task_run();                           /* main becomes the idle task */
+  return 0;                             /* every task has ended */
+}
+```
+
+| Function | What it does |
+| --- | --- |
+| `int task_create(fn, arg, stack, size, name)` | Starts `fn(arg)` on `stack` (`size` bytes, at least `LDS_TASK_MIN_STACK` = 128), named `name`. Returns the id, 1 .. `LDS_TASK_MAX` - 1, or -1 (no free slot, stack too small). The task runs at its turn. |
+| `void task_run(void)` | `main` becomes task 0, the idle task, and yields until every other task has ended; then it returns. |
+| `void task_yield(void)` | Gives the processor to the next ready task; returns at this task's next turn. |
+| `void task_yield_after(n)` | Yields only when this turn has lasted `n` cycles or more: a time slice for a task with many short steps. |
+| `void task_sleep_cycles(n)`, `task_sleep_ms(ms)` | Sleeps `n` cycles (up to 2^31 - 1), or `ms` milliseconds at `LDS_TASK_HZ`. The other tasks run meanwhile. |
+| `void task_sleep_until(t)` | Sleeps until CYCLES reaches `t`, at once when it has passed. `t += period` each time gives a pace that does not drift. |
+| `void task_exit(void)` | Ends the running task (returning from its function does the same). In task 0 it ends the program. |
+| `int task_kill(id)` | Ends task `id`, the running one too. -1 for task 0, a free slot or an id out of range. |
+| `int task_self(void)` | The running task's id. |
+| `int task_next(id)`, `int task_info(id, &info)` | Walk the tasks (`for (i = task_next(-1); i >= 0; i = task_next(i))`) and read one: name, state, stack size and high-water mark, stopped `sp`, runs, cycles run, wake time. |
+| `task_state_name(state)`, `task_switches()`, `task_uptime()` | "ready" / "run" / "sleep"; the switches so far; the cycles since reset as 64 bits (CYCLES with its wraps past 2^32). |
+
+How it works and its limits:
+
+- The context switch (`lds_task_switch`, a few lines of assembly in the header) saves `ra` and `s0`-`s11` on the old
+  task's stack, stores its `sp`, loads the next task's `sp` and restores the same registers. The other registers are
+  the caller's to save: a yield is an ordinary function call.
+- A task that never yields keeps every other task waiting; nothing interrupts it. A busy loop waiting for a device
+  should yield inside the loop (the sample's `tput` and `tgetc` do).
+- Task 0 is `main`: it runs only when no other task is ready. Create the tasks there and call `task_run()`.
+- The tables are static: `LDS_TASK_MAX` slots (default 8, task 0 included). Define `LDS_TASK_MAX` and `LDS_TASK_HZ`
+  (default 10000, the clock rate `task_sleep_ms` assumes) before the include to change them.
+- Times come from CYCLES, one per clock cycle. In fast mode the circuit runs as fast as the computer allows, so a
+  "millisecond" is one at `LDS_TASK_HZ`. Waking is checked at each yield: a task wakes at the first yield after its
+  time, so a turn that takes long makes the others late.
+- A new stack is filled with `LDS_TASK_FILL`; the words never written give `stack_used` (the high-water mark). When
+  a task yields with one of the lowest `LDS_TASK_GUARD` (4) words of its stack changed, the program ends with exit
+  code `LDS_TASK_OVERFLOW_EXIT` (0x0BAD0000) + the task's id. A frame can skip words, so a deep call can jump the guard
+  band: give each stack room to spare and look at `ps` in the sample.
+- The header can be included in several source files: its functions and tables are weak symbols, the linker keeps
+  one copy.
+
 ## Limits
 
 - There is no C library: no `malloc`, no `scanf`, no floating-point `printf`. Use the functions in `lds.h` (its `printf` handles integers, characters and strings).
 - In C++, write `int main()`. `lds.h` declares it `extern "C"`, so `crt0` can call it.
 - C++ has no exceptions, no RTTI and no heap (see above). `operator delete` is an empty stub. Destructors of globals never run, because the program ends at EXIT.
 - Division by zero and `INT_MIN / -1` give the RISC-V M extension results: `x / 0 = -1`, `x % 0 = x`.
+
+## Build targets and LDS-M profile T
+
+`build.json` has three targets. A request that names none (every sample, preset and the program window today) uses
+`defaultTarget`, `rv32i`, so those programs build exactly as before. The targets of [the LDS-M profile](../../docs/design/lds-m-profile.md)
+(sections 2 and 8) add the CSR instructions:
+
+| Target | `-march` | Runs on |
+| --- | --- | --- |
+| `rv32i` (default) | `rv32i` | the v3 template, the privileged template, the fast core |
+| `t` | `rv32i_zicsr_zifencei` | profile T on both layers: the privileged template and the fast core |
+| `t-m` | `rv32im_zicsr_zifencei` | the fast core only (the RV32IM part): `mul` / `div` instead of the `lds-rt.c` helpers |
+
+The desktop compiler (`compile({ ..., target })`) and the web one (`compileRv32i({ ..., target })`) take the target
+name; `probe()` lists them. Code and data built for `t` are the same bytes as for `rv32i` (only the ELF attributes
+and the names of the `$x` mapping symbols differ), until the program uses a CSR. By hand, put the `-march` of the
+target in place of `-march=rv32i` above.
+
+### Traps
+
+Built for `t` or `t-m`, `crt0` writes `lds_trap_handler` to `mtvec` (direct mode) before the constructors run, when
+the program defines that symbol (a weak reference: without it `mtvec` stays 0, and a trap halts the core as on the
+v3 template). The handler is the trap entry itself, so in C it needs the interrupt attribute, which saves the
+registers it uses and returns with `mret`:
+
+```c
+#include "lds.h"
+
+__attribute__((interrupt("machine"))) void lds_trap_handler(void) {
+  unsigned int cause = csr_read(mcause);
+  if (cause == (LDS_CAUSE_INTERRUPT | LDS_IRQ_TIMER)) timer_set(timer_now() + 1000);
+  else if (cause == LDS_CAUSE_ECALL_M) csr_write(mepc, csr_read(mepc) + 4); /* ecall does not advance mepc */
+}
+
+int main(void) {
+  timer_set(timer_now() + 1000);
+  csr_set(mie, LDS_MIE_MTIE);
+  irq_enable();
+  for (;;) {
+  }
+}
+```
+
+### Interrupt stack
+
+The linker script defines `__lds_irq_stack_top` (and `__freertos_irq_stack_top`, the name FreeRTOS's RISC-V port
+reads, at the same address) for a program that names one of them: the 2 KB from `__lds_irq_stack_bottom` =
+`0x1000_E800` to `0x1000_F000`, under the top 4 KB of the RAM, which stay the main stack. The link fails when such a
+program's data reaches into it. A program that does not name them keeps the whole RAM as before. A plain C
+interrupt handler does not switch stacks: it runs on the stack of the code it interrupted.
+
+### `lds.h` additions
+
+| Name | What |
+| --- | --- |
+| `csr_read(csr)`, `csr_write(csr, v)`, `csr_set(csr, bits)`, `csr_clear(csr, bits)` | CSR access, the CSR as a literal name or number (`csr_read(mcause)`, `csr_write(0x340, v)`); a constant 0..31 uses the immediate form |
+| `irq_enable()`, `irq_disable()` | set / clear `mstatus.MIE` |
+| `timer_now()` | the 64-bit `MTIME`, read high / low / high |
+| `timer_set(t)` | `MTIMECMP = t` in the FreeRTOS order (low word all ones, high word, low word) |
+| `msip_set(on)` | the software interrupt (`mip.MSIP`) |
+| `LDS_MTIME_ADDR`, `LDS_MTIMECMP_ADDR`, `LDS_MSIP_ADDR`, `LDS_MTIME`, `LDS_MTIMEH`, `LDS_MTIMECMP`, `LDS_MTIMECMPH`, `LDS_MSIP` | the timer registers, `0xF000_0020` ... `0xF000_0030` (the privileged template and the fast core; free registers on the plain template) |
+| `LDS_CAUSE_*`, `LDS_IRQ_SOFTWARE` / `_TIMER` / `_EXTERNAL`, `LDS_MSTATUS_MIE` / `_MPIE`, `LDS_MIE_MSIE` / `_MTIE` / `_MEIE` | `mcause` codes and the `mstatus`, `mie` / `mip` bits |
+
+The CSR helpers need Zicsr: built for the default `rv32i` target, using one stops the compile with "csr_read needs a
+target with Zicsr: build target t or t-m". The timer helpers are plain loads and stores and work on every target.
