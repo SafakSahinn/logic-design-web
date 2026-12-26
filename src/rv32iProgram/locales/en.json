@@ -56,14 +56,16 @@
       "t": "RV32I + CSR",
       "t-m": "RV32IM + CSR",
       "t-freertos": "RV32I + CSR + FreeRTOS",
-      "t-m-freertos": "RV32IM + CSR + FreeRTOS"
+      "t-m-freertos": "RV32IM + CSR + FreeRTOS",
+      "v": "Profile V (RV32IMA)"
     },
     "targetHint": {
       "rv32i": "Plain RV32I: runs on every RV32I template and on the fast core (the default)",
       "t": "LDS-M profile T: RV32I with the CSR instructions, for interrupts and the machine timer; the privileged template and the fast core",
       "t-m": "Profile T with the M extension (hardware multiply and divide): the fast core (RV32IM part) only",
       "t-freertos": "Profile T with FreeRTOS-Kernel built into the program (FreeRTOS.h, task.h, queue.h, semphr.h, timers.h); the privileged template and the fast core",
-      "t-m-freertos": "FreeRTOS with the M extension: the fast core only"
+      "t-m-freertos": "FreeRTOS with the M extension: the fast core only",
+      "v": "LDS profile V (QEMU virt-like) for the OS machine: RV32IMA, linked in RAM at 0x8000_0000, 16550 UART at 0x1000_0000, exit through the test finisher"
     },
     "running": "Compiling…",
     "ok": "Compiled: {{bytes}} byte ELF in {{ms}} ms, {{warnings}} warning(s)",
@@ -182,6 +184,8 @@
     "exit": "Program ended, exit code {{code}}",
     "ecall": "Program stopped at ECALL",
     "ebreak": "Program stopped at EBREAK",
+    "illegal": "Program stopped: illegal instruction {{word}} at {{pc}}, and no trap handler (mtvec = 0)",
+    "interrupt": "Program stopped: interrupt {{code}} (mcause {{mcause}}) before {{pc}}, and no trap handler (mtvec = 0)",
     "tip": "The RV32I processor halted; press RESET to run the program again"
   },
   "samples": {
@@ -194,6 +198,7 @@
     "tileSpriteMark": "tile & sprite",
     "allChipsMark": "all chips",
     "colorBlocksMark": "Color Blocks",
+    "privMark": "CSR",
     "privUartMark": "CSR + UART",
     "confirm": "Replace your files with \"{{name}}\"? Your changes to them are lost (save them to disk first to keep them).",
     "replace": "Replace",
@@ -205,6 +210,7 @@
     "loadedTileSprite": "Loaded the sample \"{{name}}\": it needs the RV32I + Tile & Sprite circuit (Presets, Processor)",
     "loadedAllChips": "Loaded the sample \"{{name}}\": it needs the RV32I Console + All Chips circuit (Presets, Processor)",
     "loadedColorBlocks": "Loaded the sample \"{{name}}\": it needs the Color Blocks circuit (Presets, Processor)",
+    "loadedPriv": "Loaded the sample \"{{name}}\" and its build target: it needs the RV32I + CSR / Interrupts circuit (Presets, Processor)",
     "loadedPrivUart": "Loaded the sample \"{{name}}\" and its build target: it needs the RV32I + CSR / Interrupts + UART Terminal circuit (Presets, Processor)",
     "loadedBrick": "Loaded the sample \"{{name}}\": it needs the circuit \"Brick Game {{step}}/6\" (Presets, Processor)",
     "brickMark": "Brick Game",
@@ -251,6 +257,14 @@
     "miniRtos": {
       "name": "Mini RTOS",
       "description": "A cooperative scheduler (lds_task.h) runs a shell on the UART (ps, mem, kill, start, echo, uptime) beside a counter, blinking digits, the seconds and a prime search"
+    },
+    "timerIrq": {
+      "name": "Timer interrupt",
+      "description": "The machine timer interrupts the program every 2000 cycles; the handler counts the ticks while main keeps working and prints each one"
+    },
+    "traps": {
+      "name": "Traps",
+      "description": "ECALL as a system call, EBREAK and an illegal instruction caught by a trap handler, which reads mcause and mepc and steps past them"
     },
     "preemptiveRtos": {
       "name": "Preemptive RTOS",
