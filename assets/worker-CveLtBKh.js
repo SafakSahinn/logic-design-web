@@ -36,6 +36,11 @@
       "runtime": ["crt0.S", "lds-rt.c", "freertos/tasks.c", "freertos/queue.c", "freertos/list.c", "freertos/timers.c", "freertos/portable/MemMang/heap_4.c", "freertos/portable/GCC/RISC-V/port.c", "freertos/portable/GCC/RISC-V/portASM.S", "freertos/lds/lds_freertos.c"],\r
       "includes": ["freertos/lds", "freertos/include", "freertos/portable/GCC/RISC-V", "freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions"]\r
     },\r
+    "t-rom": {\r
+      "comment": "Profile T with the template's ROM data port option (docs/design/lds-m-profile.md section 7): RV32I + Zicsr + Zifencei, .rodata and the constructor list in the ROM of 128 KB (lds-rom.ld), so constant tables do not take RAM. The template with the option and the 128 KB ROM (RV32I + ROM Data Port, plain or privileged) and the fast core (profile T, a 128 KB ROM for a program past 64 KB); not the template without it",\r
+      "flags": ["-march=rv32i_zicsr_zifencei"],\r
+      "linkerScript": "lds-rom.ld"\r
+    },\r
     "v": {\r
       "comment": "Profile V (QEMU virt-like, the OS machine): RV32IMA + Zicsr + Zifencei, everything in RAM at 0x8000_0000 (lds-v.ld, 1 MB, the stack at its top), crt0-v.S (M-mode: mtvec, .bss, exit through the test finisher at 0x0010_0000). The devices are profile V's (16550 UART at 0x1000_0000), not lds.h's",\r
       "flags": ["-march=rv32ima_zicsr_zifencei"],\r
@@ -48,7 +53,7 @@
   "optimization": "-O2",\r
   "linkerScript": "lds-rv32i.ld",\r
   "runtime": ["crt0.S", "lds-rt.c"],\r
-  "headers": ["lds.h", "string.h", "g3d.h", "uart.h", "vga_text.h", "tilesprite.h", "lds_task.h", "lds_preempt.h", "new", "initializer_list", "utility"]\r
+  "headers": ["lds.h", "string.h", "g3d.h", "uart.h", "vga_text.h", "tilesprite.h", "lds_task.h", "lds_preempt.h", "lds_gpio.h", "new", "initializer_list", "utility"]\r
 }\r
 `,t=`/* SPDX-License-Identifier: MIT\r
  * Start-up code for profile V (build target \`v\`, with lds-v.ld; M-mode, the OS machine's profile V without the Linux mode): sets the stack and mtvec, clears .bss, calls main(), and ends at the\r
@@ -34096,6 +34101,68 @@ constexpr const T *end(initializer_list<T> list) noexcept {\r
 \r
 #endif\r
 `,pe=`/* SPDX-License-Identifier: MIT\r
+ * Linker script of build target t-rom: the RV32I template with the ROM data port option (LDS-M profile v1.1 section 7,\r
+ * src/presets/rv32i/romPort.ts), whose data bus reads the ROM too, and the 128 KB ROM its presets have (romKb).\r
+ *   ROM 0x0000_0000 128 KB: code, read-only data (const tables, string literals) and the constructor list\r
+ *   RAM 0x1000_0000 64 KB: data, .bss and the stack (from the top, downwards)\r
+ * As with lds-rv32i.ld the loader writes the RAM image straight into the RAM (and again on reset): no copy loop. A\r
+ * store into the ROM is ignored on the plain template and a store access fault (mcause 7) on the privileged one. */\r
+OUTPUT_ARCH(riscv)\r
+ENTRY(_start)\r
+\r
+MEMORY\r
+{\r
+  ROM (rx)  : ORIGIN = 0x00000000, LENGTH = 128K\r
+  RAM (rwx) : ORIGIN = 0x10000000, LENGTH = 64K\r
+}\r
+\r
+SECTIONS\r
+{\r
+  .text : {\r
+    KEEP(*(.text.start))\r
+    *(.text .text.*)\r
+  } > ROM\r
+\r
+  .rodata : ALIGN(4) {\r
+    *(.rodata .rodata.* .srodata .srodata.*)\r
+  } > ROM\r
+\r
+  .init_array : ALIGN(4) {\r
+    __init_array_start = .;\r
+    KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*) SORT_BY_INIT_PRIORITY(.ctors.*)))\r
+    KEEP(*(.init_array .ctors))\r
+    __init_array_end = .;\r
+  } > ROM\r
+\r
+  .data : ALIGN(4) {\r
+    *(.data .data.* .sdata .sdata.*)\r
+  } > RAM\r
+\r
+  .bss (NOLOAD) : ALIGN(4) {\r
+    __bss_start = .;\r
+    *(.sbss .sbss.* .bss .bss.* COMMON)\r
+    . = ALIGN(4);\r
+    __bss_end = .;\r
+  } > RAM\r
+\r
+  __stack_top = ORIGIN(RAM) + LENGTH(RAM);\r
+  /* at least 1 KB left for the stack */\r
+  ASSERT(__bss_end + 1024 <= __stack_top, "the program's data does not fit in the 64 KB RAM")\r
+\r
+  /* The interrupt stack (LDS-M profile T), defined only for a program that names one of these symbols: the 2 KB\r
+   * under the top 4 KB of the RAM, which stay the main stack. A trap handler or an OS port that switches stacks\r
+   * loads sp from __lds_irq_stack_top; FreeRTOS's RISC-V port reads __freertos_irq_stack_top. Such a program's data\r
+   * must end below __lds_irq_stack_bottom, and its main stack must stay within 4 KB. */\r
+  PROVIDE(__lds_irq_stack_top = __stack_top - 4096);\r
+  PROVIDE(__lds_irq_stack_bottom = __stack_top - 4096 - 2048);\r
+  PROVIDE(__freertos_irq_stack_top = __stack_top - 4096);\r
+  ASSERT(!DEFINED(__lds_irq_stack_top) || __bss_end <= __stack_top - 4096 - 2048, "the program's data overlaps the interrupt stack (__lds_irq_stack_bottom)")\r
+\r
+  /DISCARD/ : {\r
+    *(.eh_frame .eh_frame_hdr .gcc_except_table .fini_array .dtors .comment .note .note.*)\r
+  }\r
+}\r
+`,me=`/* SPDX-License-Identifier: MIT\r
  * lds-rt.c: the run-time support the compiler calls on RV32I (no M extension, no C library).\r
  *   multiplication and division: __mulsi3, __divsi3, __udivsi3, __modsi3, __umodsi3 and the 64-bit\r
  *     __muldi3, __divdi3, __udivdi3, __moddi3, __umoddi3. Division by zero and INT_MIN / -1 give what the RISC-V M\r
@@ -34475,7 +34542,7 @@ __attribute__((weak)) void _ZdlPvj(void *p, size_t n) {\r
   (void)p;\r
   (void)n;\r
 }\r
-`,me=`/* SPDX-License-Identifier: MIT\r
+`,he=`/* SPDX-License-Identifier: MIT\r
  * Linker script for the RV32I template (Harvard: the core fetches from the ROM, loads and stores go to the RAM).\r
  *   ROM 0x0000_0000 64 KB: code only (the data bus cannot read it)\r
  *   RAM 0x1000_0000 64 KB: read-only data, constructors, data, .bss and the stack (from the top, downwards)\r
@@ -34535,7 +34602,7 @@ SECTIONS\r
     *(.eh_frame .eh_frame_hdr .gcc_except_table .fini_array .dtors .comment .note .note.*)\r
   }\r
 }\r
-`,he=`/* SPDX-License-Identifier: MIT\r
+`,ge=`/* SPDX-License-Identifier: MIT\r
  * Profile V (docs/design/profile-v-devices.md): everything in RAM at 0x8000_0000 (1 MB for the tests), the stack at\r
  * its top. The build target \`v\` (build.json) with crt0-v.S; tests/profile-v and tests/os-machine use it too. */\r
 OUTPUT_ARCH(riscv)\r
@@ -34566,7 +34633,7 @@ SECTIONS\r
   } > RAM\r
   __stack_top = ORIGIN(RAM) + LENGTH(RAM);\r
 }\r
-`,ge=`/* SPDX-License-Identifier: MIT\r
+`,_e=`/* SPDX-License-Identifier: MIT\r
  * lds.h: the I/O of the RV32I template in Logic Design Studio.\r
  *\r
  * Memory map: ROM 0x0000_0000 (code), RAM 0x1000_0000 (data and stack, 64 KB), MMIO 0xF000_0000:\r
@@ -34909,7 +34976,141 @@ static inline void print_hex(unsigned int value) {\r
 #endif\r
 \r
 #endif\r
-`,_e=`/* SPDX-License-Identifier: MIT\r
+`,ve=`/* SPDX-License-Identifier: MIT\r
+ * lds_gpio.h: the OS machine's pins in Logic Design Studio, for profile T (targets t-m, t-m-freertos) and profile V\r
+ * (target v): the same addresses and interrupt numbers in both (docs/design/os-machine.md, section 9).\r
+ *\r
+ * GPIO port, SiFive GPIO0-compatible (compatible "sifive,gpio0"), 32 pins at 0xF000_2000:\r
+ *   +0x00 INPUT_VAL   pin levels (read; 0 where INPUT_EN is 0)     +0x04 INPUT_EN    1 = the pin's input is on\r
+ *   +0x08 OUTPUT_EN   1 = the pin drives its level                  +0x0C OUTPUT_VAL  the level it drives\r
+ *   +0x10 PUE         1 = pull-up on a pin nothing drives            +0x40 OUT_XOR     inverts OUTPUT_VAL on the pin\r
+ *   +0x18 / +0x1C RISE_IE / RISE_IP   +0x20 / +0x24 FALL_IE / FALL_IP   (edges)\r
+ *   +0x28 / +0x2C HIGH_IE / HIGH_IP   +0x30 / +0x34 LOW_IE / LOW_IP     (levels)\r
+ * A pending bit (*_IP) stays set until a 1 is written to it. On the part, the GPIO out pin (32 bits) drives the level\r
+ * of every pin whose OUTPUT_EN is 1 and floats (Z) on the others; the GPIO in pin (32 bits) is what the circuit\r
+ * drives on the pins (a floating bit reads the pull-up: 1 with PUE, else 0).\r
+ *\r
+ * Interrupts, all through the PLIC at 0x0C00_0000 (context 0 = machine mode), level-triggered:\r
+ *   GPIO pin n        PLIC source 32 + n (LDS_GPIO_IRQ(n)); the line is high while one of the pin's *_IP bits is\r
+ *                     set with its *_IE bit\r
+ *   IRQ input i       PLIC source 24 + i (LDS_EXT_IRQ(i), i = 0..7): the part's IRQ0..IRQ7 pins, high while the pin is 1\r
+ * A handler for mcause = LDS_CAUSE_INTERRUPT | 11 (the machine external interrupt) takes the source with\r
+ * plic_claim(), handles it and gives it back with plic_complete(). Enable it first: plic_enable(source), mie.MEIE,\r
+ * mstatus.MIE.\r
+ */\r
+#ifndef LDS_GPIO_H\r
+#define LDS_GPIO_H\r
+\r
+#define LDS_GPIO_BASE 0xF0002000u\r
+#define LDS_GPIO_PINS 32\r
+#define LDS_GPIO_REG(offset) (*(volatile unsigned int *)(LDS_GPIO_BASE + (offset)))\r
+#define GPIO_INPUT_VAL LDS_GPIO_REG(0x00)\r
+#define GPIO_INPUT_EN LDS_GPIO_REG(0x04)\r
+#define GPIO_OUTPUT_EN LDS_GPIO_REG(0x08)\r
+#define GPIO_OUTPUT_VAL LDS_GPIO_REG(0x0C)\r
+#define GPIO_PUE LDS_GPIO_REG(0x10)\r
+#define GPIO_DS LDS_GPIO_REG(0x14)\r
+#define GPIO_RISE_IE LDS_GPIO_REG(0x18)\r
+#define GPIO_RISE_IP LDS_GPIO_REG(0x1C)\r
+#define GPIO_FALL_IE LDS_GPIO_REG(0x20)\r
+#define GPIO_FALL_IP LDS_GPIO_REG(0x24)\r
+#define GPIO_HIGH_IE LDS_GPIO_REG(0x28)\r
+#define GPIO_HIGH_IP LDS_GPIO_REG(0x2C)\r
+#define GPIO_LOW_IE LDS_GPIO_REG(0x30)\r
+#define GPIO_LOW_IP LDS_GPIO_REG(0x34)\r
+#define GPIO_IOF_EN LDS_GPIO_REG(0x38)\r
+#define GPIO_IOF_SEL LDS_GPIO_REG(0x3C)\r
+#define GPIO_OUT_XOR LDS_GPIO_REG(0x40)\r
+\r
+/* PLIC sources */\r
+#define LDS_GPIO_IRQ(n) (32u + (unsigned int)(n))\r
+#define LDS_EXT_IRQ(i) (24u + (unsigned int)(i))\r
+#define LDS_EXT_IRQS 8\r
+\r
+/* The PLIC, machine-mode context 0 */\r
+#define LDS_PLIC_BASE 0x0C000000u\r
+#define LDS_PLIC_PRIORITY(source) (*(volatile unsigned int *)(LDS_PLIC_BASE + 4u * (unsigned int)(source)))\r
+#define LDS_PLIC_PENDING(word) (*(volatile unsigned int *)(LDS_PLIC_BASE + 0x1000u + 4u * (unsigned int)(word)))\r
+#define LDS_PLIC_ENABLE(word) (*(volatile unsigned int *)(LDS_PLIC_BASE + 0x2000u + 4u * (unsigned int)(word)))\r
+#define LDS_PLIC_THRESHOLD (*(volatile unsigned int *)(LDS_PLIC_BASE + 0x200000u))\r
+#define LDS_PLIC_CLAIM (*(volatile unsigned int *)(LDS_PLIC_BASE + 0x200004u))\r
+\r
+/* ---- GPIO ---- */\r
+\r
+/* The pins in \`mask\` become outputs (they drive OUTPUT_VAL), their input stays on so a read sees them */\r
+static inline void gpio_output(unsigned int mask) {\r
+  GPIO_OUTPUT_EN |= mask;\r
+  GPIO_INPUT_EN |= mask;\r
+}\r
+\r
+/* The pins in \`mask\` become inputs (output off, input on); pullup: a floating pin reads 1 */\r
+static inline void gpio_input(unsigned int mask, int pullup) {\r
+  GPIO_OUTPUT_EN &= ~mask;\r
+  GPIO_INPUT_EN |= mask;\r
+  if (pullup) GPIO_PUE |= mask;\r
+  else GPIO_PUE &= ~mask;\r
+}\r
+\r
+/* The pins in \`mask\` drive the bits of \`value\` there (the other pins keep theirs) */\r
+static inline void gpio_write(unsigned int mask, unsigned int value) { GPIO_OUTPUT_VAL = (GPIO_OUTPUT_VAL & ~mask) | (value & mask); }\r
+\r
+static inline void gpio_set(unsigned int mask) { GPIO_OUTPUT_VAL |= mask; }\r
+static inline void gpio_clear(unsigned int mask) { GPIO_OUTPUT_VAL &= ~mask; }\r
+static inline void gpio_toggle(unsigned int mask) { GPIO_OUTPUT_VAL ^= mask; }\r
+\r
+/* The pins' levels (bit n = pin n; pins whose input is off read 0) */\r
+static inline unsigned int gpio_read(void) { return GPIO_INPUT_VAL; }\r
+\r
+/* Pins in \`mask\` interrupt on a rising edge, a falling edge, while high, while low (0 turns them off) */\r
+static inline void gpio_irq_rise(unsigned int mask, int on) {\r
+  GPIO_RISE_IP = mask;\r
+  if (on) GPIO_RISE_IE |= mask;\r
+  else GPIO_RISE_IE &= ~mask;\r
+}\r
+static inline void gpio_irq_fall(unsigned int mask, int on) {\r
+  GPIO_FALL_IP = mask;\r
+  if (on) GPIO_FALL_IE |= mask;\r
+  else GPIO_FALL_IE &= ~mask;\r
+}\r
+static inline void gpio_irq_high(unsigned int mask, int on) {\r
+  GPIO_HIGH_IP = mask;\r
+  if (on) GPIO_HIGH_IE |= mask;\r
+  else GPIO_HIGH_IE &= ~mask;\r
+}\r
+static inline void gpio_irq_low(unsigned int mask, int on) {\r
+  GPIO_LOW_IP = mask;\r
+  if (on) GPIO_LOW_IE |= mask;\r
+  else GPIO_LOW_IE &= ~mask;\r
+}\r
+\r
+/* Clears the pending bits of the pins in \`mask\` (all four kinds): call it in the handler before plic_complete() */\r
+static inline void gpio_irq_clear(unsigned int mask) {\r
+  GPIO_RISE_IP = mask;\r
+  GPIO_FALL_IP = mask;\r
+  GPIO_HIGH_IP = mask;\r
+  GPIO_LOW_IP = mask;\r
+}\r
+\r
+/* ---- PLIC (machine mode) ---- */\r
+\r
+/* Lets \`source\` interrupt machine mode (priority 1, above the threshold 0) */\r
+static inline void plic_enable(unsigned int source) {\r
+  LDS_PLIC_PRIORITY(source) = 1u;\r
+  LDS_PLIC_ENABLE(source / 32u) |= 1u << (source % 32u);\r
+}\r
+\r
+static inline void plic_disable(unsigned int source) { LDS_PLIC_ENABLE(source / 32u) &= ~(1u << (source % 32u)); }\r
+\r
+/* The source to handle (0: none); it stays taken until plic_complete(source) */\r
+static inline unsigned int plic_claim(void) { return LDS_PLIC_CLAIM; }\r
+\r
+static inline void plic_complete(unsigned int source) { LDS_PLIC_CLAIM = source; }\r
+\r
+/* \`source\` is pending now */\r
+static inline int plic_pending(unsigned int source) { return (int)((LDS_PLIC_PENDING(source / 32u) >> (source % 32u)) & 1u); }\r
+\r
+#endif\r
+`,ye=`/* SPDX-License-Identifier: MIT\r
  * lds_preempt.h: a small preemptive scheduler (a teaching RTOS) for the RV32I template's privileged variant and the\r
  * fast core in Logic Design Studio: LDS-M profile T (docs/design/lds-m-profile.md), build target t or t-m.\r
  *\r
@@ -35472,7 +35673,7 @@ static inline unsigned int rtos_yields(void) { return lds_preempt_sched_.yields;
 #endif\r
 \r
 #endif\r
-`,ve=`/* SPDX-License-Identifier: MIT\r
+`,be=`/* SPDX-License-Identifier: MIT\r
  * lds_task.h: a cooperative scheduler (a tiny RTOS) for the RV32I template in Logic Design Studio.\r
  *\r
  * Every task is a C function with a stack of its own. A task runs until it gives the processor up, with\r
@@ -35841,7 +36042,7 @@ __attribute__((weak)) unsigned long long task_uptime(void) {\r
 #endif\r
 \r
 #endif\r
-`,ye=`// SPDX-License-Identifier: MIT\r
+`,xe=`// SPDX-License-Identifier: MIT\r
 // <new> for the RV32I template: placement new only. There is no heap, so \`new T\` (without a place) does not link;\r
 // build objects in static storage instead:\r
 //   alignas(Thing) static unsigned char room[sizeof(Thing)];\r
@@ -35866,7 +36067,7 @@ constexpr T *launder(T *p) noexcept {\r
 }  // namespace std\r
 \r
 #endif\r
-`,be=`/* SPDX-License-Identifier: MIT
+`,E=`/* SPDX-License-Identifier: MIT
  * string.h for the RV32I template: the memory and string functions lds-rt.c provides (there is no C library). */
 #ifndef LDS_STRING_H
 #define LDS_STRING_H
@@ -35888,7 +36089,7 @@ size_t strlen(const char *s);
 #endif
 
 #endif
-`,xe=`/* SPDX-License-Identifier: MIT\r
+`,D=`/* SPDX-License-Identifier: MIT\r
  * tilesprite.h: the tile and sprite graphics processor on the expansion bus (the "RV32I + Tile & Sprite" preset): a\r
  * 256 x 240 picture of a scrolling 32 x 32 tile map and up to 64 sprites, composed by the chip. The program writes\r
  * only colours, tile pictures, map entries and sprite positions. Full register map: docs/tile-sprite-registers.md.\r
@@ -36044,7 +36245,7 @@ static inline void ts_wait_vblank(void) {\r
 #endif\r
 \r
 #endif\r
-`,E=`/* SPDX-License-Identifier: MIT\r
+`,O=`/* SPDX-License-Identifier: MIT\r
  * uart.h: the UART on the expansion bus (the "RV32I + UART Terminal" preset), and the standard input and output on\r
  * it. A Terminal part on the UART's TX / RX shows what the program writes and sends what you type.\r
  *\r
@@ -36169,7 +36370,7 @@ static inline int uart_gets(char *buf, int size) {\r
 #endif\r
 \r
 #endif\r
-`,D=`// SPDX-License-Identifier: MIT\r
+`,k=`// SPDX-License-Identifier: MIT\r
 // <utility> for the RV32I template: std::move, std::forward and std::swap, the parts templates use most.\r
 #ifndef LDS_UTILITY\r
 #define LDS_UTILITY\r
@@ -36219,7 +36420,7 @@ constexpr void swap(T (&a)[N], T (&b)[N]) noexcept {\r
 }  // namespace std\r
 \r
 #endif\r
-`,O=`/* SPDX-License-Identifier: MIT\r
+`,A=`/* SPDX-License-Identifier: MIT\r
  * vga_text.h: the VGA text controller on the expansion bus (the "RV32I + VGA Text" preset): a 20 x 15 screen of\r
  * character cells shown on a VGA monitor.\r
  *\r
@@ -36356,9 +36557,9 @@ static inline void vga_cursor_style(unsigned int style) { VGA_STYLE = style & 7u
 #endif\r
 \r
 #endif\r
-`;function k(e){return typeof e!=`string`||e.length===0||e.length>260||e.includes(`\0`)||e.includes(`:`)||e.startsWith(`/`)||e.startsWith(`\\`)?!1:e.split(/[\\/]/).every(e=>e!==``&&e!==`.`&&e!==`..`)}let A=`toolchain/rv32i`,j=/^(.+?):(\d+):(?:(\d+):)? (fatal error|error|warning|note|remark): (.*)$/,M=/^(?:clang(?:\+\+)?|clang-\d+)(?:\.exe)?: (fatal error|error|warning|note): (.*)$/i,Se=/^(?:ld\.lld|lld|ld)(?:\.exe)?: (error|warning): (.*)$/i,Ce=/^(?:In file included from|\s+from) (.+?):(\d+):?$/,we=/^>>> (?:referenced by|defined at) (.+?)(?::(\d+))?(?: \((.*)\))?$/,Te=/^\d+ (?:errors?|warnings?)(?: and \d+ (?:errors?|warnings?))? generated\.$/,N=e=>String(e).replace(/\\/g,`/`);function P(e,t,n){if(!t)return null;let r=N(t).replace(/\/+$/,``)+`/`,i=n?e.toLowerCase():e,a=n?r.toLowerCase():r;return i.startsWith(a)?e.slice(r.length):null}function Ee({srcDir:e,tmpDir:t,toolchainDir:n,isWin:r=!1}={}){return i=>{let a=N(i).trim(),o=P(a,e,r);if(o!==null)return{file:o,system:!1};let s=P(a,n,r);if(s!==null)return{file:`${A}/${s}`,system:!0};let c=P(a,t,r);if(c!==null)return{file:c,system:!1};for(;a.startsWith(`./`);)a=a.slice(2);return{file:a,system:!1}}}function F(e,{srcDir:t,tmpDir:n,toolchainDir:r,isWin:i=!1}={}){let a=String(e),o=(e,t)=>{if(e)for(let n of/* @__PURE__ */ new Set([e,N(e)])){let e=n.replace(/[\\/]+$/,``).replace(/[.*+?^${}()|[\]\\]/g,`\\$&`);a=a.replace(RegExp(`${e}[\\\\/]`,i?`gi`:`g`),t)}};return o(r,`${A}/`),o(t,``),o(n,``),a}function De(e,t={}){let n=Ee(t),r=e=>F(e,t),i=String(e||``).replace(/\r\n?/g,`
+`;function j(e){return typeof e!=`string`||e.length===0||e.length>260||e.includes(`\0`)||e.includes(`:`)||e.startsWith(`/`)||e.startsWith(`\\`)?!1:e.split(/[\\/]/).every(e=>e!==``&&e!==`.`&&e!==`..`)}let M=`toolchain/rv32i`,Se=/^(.+?):(\d+):(?:(\d+):)? (fatal error|error|warning|note|remark): (.*)$/,Ce=/^(?:clang(?:\+\+)?|clang-\d+)(?:\.exe)?: (fatal error|error|warning|note): (.*)$/i,we=/^(?:ld\.lld|lld|ld)(?:\.exe)?: (error|warning): (.*)$/i,Te=/^(?:In file included from|\s+from) (.+?):(\d+):?$/,Ee=/^>>> (?:referenced by|defined at) (.+?)(?::(\d+))?(?: \((.*)\))?$/,De=/^\d+ (?:errors?|warnings?)(?: and \d+ (?:errors?|warnings?))? generated\.$/,N=e=>String(e).replace(/\\/g,`/`);function P(e,t,n){if(!t)return null;let r=N(t).replace(/\/+$/,``)+`/`,i=n?e.toLowerCase():e,a=n?r.toLowerCase():r;return i.startsWith(a)?e.slice(r.length):null}function Oe({srcDir:e,tmpDir:t,toolchainDir:n,isWin:r=!1}={}){return i=>{let a=N(i).trim(),o=P(a,e,r);if(o!==null)return{file:o,system:!1};let s=P(a,n,r);if(s!==null)return{file:`${M}/${s}`,system:!0};let c=P(a,t,r);if(c!==null)return{file:c,system:!1};for(;a.startsWith(`./`);)a=a.slice(2);return{file:a,system:!1}}}function F(e,{srcDir:t,tmpDir:n,toolchainDir:r,isWin:i=!1}={}){let a=String(e),o=(e,t)=>{if(e)for(let n of/* @__PURE__ */ new Set([e,N(e)])){let e=n.replace(/[\\/]+$/,``).replace(/[.*+?^${}()|[\]\\]/g,`\\$&`);a=a.replace(RegExp(`${e}[\\\\/]`,i?`gi`:`g`),t)}};return o(r,`${M}/`),o(t,``),o(n,``),a}function ke(e,t={}){let n=Oe(t),r=e=>F(e,t),i=String(e||``).replace(/\r\n?/g,`
 `).split(`
-`),a=[],o=[],s=null;for(let e of i){if(e.trim()===``||Te.test(e.trim()))continue;let t=Ce.exec(e);if(t){o.push({file:n(t[1]).file,line:Number(t[2])});continue}if(s&&e.startsWith(`>>>`)){let t=we.exec(e.trim());if(t&&!/\.o$/i.test(t[1])){let e=n(t[1]),r=t[2]?Number(t[2]):null;s.file===null?(s.file=e.file,s.line=r,e.system&&(s.system=!0)):(s.related||=[]).push({file:e.file,line:r})}continue}s=null;let i=Se.exec(e);if(i){s={file:null,line:null,col:null,severity:i[1].toLowerCase(),message:r(i[2]),tool:`ld.lld`},a.push(s),o=[];continue}let c=M.exec(e);if(c){let e=c[1].toLowerCase(),t=e===`fatal error`?`error`:e;a.push({file:null,line:null,col:null,severity:t,message:r(c[2]),tool:`clang`}),o=[];continue}let l=j.exec(e);if(l){let e=n(l[1]),t=l[4],i=t===`fatal error`?`error`:t===`remark`?`note`:t,s={file:e.file,line:Number(l[2]),col:l[3]?Number(l[3]):null,severity:i,message:r(l[5]),tool:`clang`};e.system&&(s.system=!0),o.length&&(s.includedFrom=o),o=[],a.push(s)}}return a.some(e=>e.tool===`ld.lld`&&e.severity===`error`)?a.filter(e=>!(e.tool===`clang`&&e.file===null&&/^linker command failed/.test(e.message))):a}function Oe(e,t){if(!e.targets)return t===void 0?{flags:[],linkerScript:e.linkerScript,runtime:e.runtime,includes:[]}:null;let n=t??e.defaultTarget;if(n===void 0||!Object.hasOwn(e.targets,n))return null;let r=e.targets[n];return{flags:r.flags,linkerScript:r.linkerScript??e.linkerScript,runtime:r.runtime??e.runtime,includes:r.includes??[]}}function I(e){let t=/* @__PURE__ */ new Set([...e.runtime,...e.headers??[],e.linkerScript]);for(let n of Object.values(e.targets??{})){for(let e of n.runtime??[])t.add(e);n.linkerScript&&t.add(n.linkerScript)}return[...t]}function ke(e){return[...new Set(Object.values(e.targets??{}).flatMap(e=>e.includes??[]))]}function Ae(e,t){if(I(e).includes(t))return!0;let n=t.lastIndexOf(`/`);return n>0&&ke(e).includes(t.slice(0,n))&&/\.(h|hh|hpp|inc)$/i.test(t)}function L(e,t){return n=>new Promise((r,i)=>{e({...n,instantiateWasm(e,n){return WebAssembly.instantiate(t,e).then(e=>n(e,t),i),{}}}).then(r,i)})}let je=[`-O0`,`-O1`,`-O2`,`-Os`],R=/\.(c|cc|cpp|cxx|s)$/i,Me=/\.(h|hh|hpp|hxx|inc)$/i,Ne=/\.(cc|cpp|cxx)$/i,Pe=/\.S$/,z={files:64,fileBytes:1048576,inputBytes:4194304,elfBytes:16777216,logBytes:1048576},B=`/lds`,V=`${B}/src`,H=`${B}/tmp`,U=`${B}/toolchain/rv32i`,W=`/resource`,G={srcDir:V,tmpDir:H,toolchainDir:U,isWin:!1},K=(e,t,n)=>({ok:!1,error:{kind:e,message:t},log:``,diagnostics:[],...n}),Fe=e=>typeof e==`string`?new TextEncoder().encode(e).length:e.length;function Ie(e){return e.filter(e=>e.startsWith(`-Wl,`)).flatMap(e=>e.slice(4).split(`,`))}function Le(e){return e.filter(e=>!e.startsWith(`-Wl,`)&&!e.startsWith(`-fuse-ld=`))}async function q(e,t,n,r,i,a,o){let s=``,c=e=>{if(o.left<=0)return;let t=`${e}\n`;o.left-=t.length,s+=t},l=await e({noInitialRun:!0,thisProgram:t,print:c,printErr:c}),u=(e,t)=>{let n=e.split(`/`).slice(0,-1).join(`/`);n&&l.FS.mkdirTree(n),l.FS.writeFile(e,t)};for(let[e,t]of Object.entries(r))u(e,t);for(let e of i)l.FS.mkdirTree(e.split(`/`).slice(0,-1).join(`/`));l.FS.mkdirTree(a),l.FS.chdir(a);let d;try{d=l.callMain(n)}catch(e){let n=e?.status;typeof n==`number`?d=n:(d=134,c(`${t}: error: the compiler stopped: ${e instanceof Error?e.message:String(e)}`))}let f={};for(let e of i)try{f[e]=l.FS.readFile(e)}catch{}return{exitCode:d,output:s,files:f}}async function Re(e,t,n,r={}){let i=Date.now(),a=n.optimization;if(a!==void 0&&!je.includes(a))return K(`bad-request`,`Unknown optimization level`);let o=n.files&&typeof n.files==`object`&&!Array.isArray(n.files)?Object.entries(n.files):[];if(o.length===0)return K(`bad-request`,`No source files`);if(o.length>z.files)return K(`bad-request`,`Too many files`);let s=0,c=/* @__PURE__ */ new Set;for(let[e,t]of o){if(!k(e))return K(`bad-request`,`Unsafe file name: ${e}`);if(!R.test(e)&&!Me.test(e))return K(`bad-request`,`Not a C / C++ source or header: ${e}`);let n=e.replace(/\\/g,`/`).toLowerCase();if(c.has(n))return K(`bad-request`,`Duplicate file name: ${e}`);if(c.add(n),typeof t!=`string`&&!(t instanceof Uint8Array))return K(`bad-request`,`Bad file data: ${e}`);let r=Fe(t);if(r>z.fileBytes)return K(`bad-request`,`File too large: ${e}`);s+=r}if(s>z.inputBytes)return K(`bad-request`,`Source files too large`);let l=o.map(([e])=>e.replace(/\\/g,`/`)).filter(e=>R.test(e));if(l.length===0)return K(`bad-request`,`No file to compile (only headers)`);let{build:u}=t,d=Oe(u,n.target);if(!d)return K(`bad-request`,`Unknown target`);let f={};for(let[e,t]of o)f[`${V}/${e.replace(/\\/g,`/`)}`]=t;for(let[e,n]of Object.entries(t.files))f[`${U}/${e}`]=n;let p={...f};for(let[t,n]of Object.entries(e.resource))p[`${W}/include/${t}`]=n;let m=[...d.runtime.map(e=>({path:`${U}/${e}`,label:`${U}/${e}`})),...l.map(e=>({path:e,label:e}))],h=l.some(e=>Ne.test(e)),g=[...Le(u.common),...d.flags,...h?u.cxx:[],a||u.optimization,`-fno-color-diagnostics`,`-fmessage-length=0`,`-resource-dir`,W,`-I${U}`,...d.includes.map(e=>`-I${U}/${e}`)],_={left:z.logBytes},v=``,y=!1,b={},x=m.length+1;for(let[t,n]of m.entries()){r.onStep?.({tool:`clang`,file:n.label,index:t,total:x});let i=n.path.split(`/`).pop(),a=`${H}/${t}-${i.replace(/\.[^.]+$/,``)}.o`,o=n.path,s={},c=[];if(Pe.test(i)){let r=`${H}/${t}-${i}.s`,a=await q(e.clang,`clang`,[...g,`-E`,`-x`,`assembler-with-cpp`,n.path,`-o`,r],p,[r],V,_);if(v+=a.output,a.exitCode!==0||!a.files[r]){y=!0;continue}o=r,s={[r]:a.files[r]},c=[`-x`,`assembler`]}/\.s$/i.test(i)&&(c=[`-Qunused-arguments`,...c]);let l=await q(e.clang,`clang`,[...g,`-c`,...c,o,`-o`,a],{...p,...s},[a],V,_);v+=l.output,l.exitCode!==0||!l.files[a]?y=!0:b[a]=l.files[a]}if(_.left<=0)return K(`output-limit`,`Too much compiler output`,{log:F(v,G).trim(),durationMs:Date.now()-i});let S;if(!y){r.onStep?.({tool:`ld.lld`,file:`program.elf`,index:m.length,total:x});let t=`${B}/out/program.elf`,n=[`-Bstatic`,`-m`,`elf32lriscv`,`-X`,`-T`,`${U}/${d.linkerScript}`,...Ie(u.common),...Object.keys(b),`-o`,t],a=await q(e.lld,`ld.lld`,n,{...f,...b},[t],V,_);if(v+=a.output,_.left<=0)return K(`output-limit`,`Too much compiler output`,{log:F(v,G).trim(),durationMs:Date.now()-i});a.exitCode===0&&a.files[t]&&(S=a.files[t])}let C=v.replace(/\r\n/g,`
-`).trim(),w={log:F(C,G),diagnostics:De(C,G),durationMs:Date.now()-i};return S?S.length>z.elfBytes?K(`output-limit`,`The ELF file is too large`,w):{ok:!0,elf:S,...w}:{ok:!1,...w}}var ze={comment:`How a C / C++ program for the RV32I template is built: clang <common> <target flags> <cxx if any C++ source> <optimization> -I<this folder> -I<this folder>/<include...> -T <linkerScript> <runtime...> <sources...> -o <out.elf>. The target (targets, defaultTarget when a request names none) picks the -march; it may also name its own linkerScript, runtime and includes (folders of this one, searched after it). Read by the desktop app (electron/rv32iCompiler.cjs), by the web edition's WebAssembly clang (src/tools/rv32iClang/core.ts) and by tests/rv32i-c.`,common:[`--target=riscv32-unknown-elf`,`-mabi=ilp32`,`-ffreestanding`,`-nostdlib`,`-ffunction-sections`,`-fdata-sections`,`-fuse-ld=lld`,`-Wl,--gc-sections`,`-Wall`],targets:{rv32i:{comment:`Plain RV32I, no CSR instructions: the v3 template and every sample (the default)`,flags:[`-march=rv32i`]},t:{comment:`LDS-M profile T (docs/design/lds-m-profile.md): RV32I + Zicsr + Zifencei, runs on the privileged template and on the fast core`,flags:[`-march=rv32i_zicsr_zifencei`]},"t-m":{comment:`LDS-M profile T with the M extension: the fast core (RV32IM part) only`,flags:[`-march=rv32im_zicsr_zifencei`]},"t-freertos":{comment:`Profile T with FreeRTOS-Kernel V11.1.0 (toolchain/rv32i/freertos): the kernel, its RISC-V port, heap_4 and lds_freertos.c are built with the program, which includes FreeRTOS.h, task.h, queue.h, semphr.h, timers.h. Both layers`,flags:[`-march=rv32i_zicsr_zifencei`],runtime:[`crt0.S`,`lds-rt.c`,`freertos/tasks.c`,`freertos/queue.c`,`freertos/list.c`,`freertos/timers.c`,`freertos/portable/MemMang/heap_4.c`,`freertos/portable/GCC/RISC-V/port.c`,`freertos/portable/GCC/RISC-V/portASM.S`,`freertos/lds/lds_freertos.c`],includes:[`freertos/lds`,`freertos/include`,`freertos/portable/GCC/RISC-V`,`freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions`]},"t-m-freertos":{comment:`t-freertos with the M extension: the fast core only`,flags:[`-march=rv32im_zicsr_zifencei`],runtime:[`crt0.S`,`lds-rt.c`,`freertos/tasks.c`,`freertos/queue.c`,`freertos/list.c`,`freertos/timers.c`,`freertos/portable/MemMang/heap_4.c`,`freertos/portable/GCC/RISC-V/port.c`,`freertos/portable/GCC/RISC-V/portASM.S`,`freertos/lds/lds_freertos.c`],includes:[`freertos/lds`,`freertos/include`,`freertos/portable/GCC/RISC-V`,`freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions`]},v:{comment:`Profile V (QEMU virt-like, the OS machine): RV32IMA + Zicsr + Zifencei, everything in RAM at 0x8000_0000 (lds-v.ld, 1 MB, the stack at its top), crt0-v.S (M-mode: mtvec, .bss, exit through the test finisher at 0x0010_0000). The devices are profile V's (16550 UART at 0x1000_0000), not lds.h's`,flags:[`-march=rv32ima_zicsr_zifencei`],linkerScript:`lds-v.ld`,runtime:[`crt0-v.S`,`lds-rt.c`]}},defaultTarget:`rv32i`,cxx:[`-fno-exceptions`,`-fno-rtti`,`-fno-threadsafe-statics`],optimization:`-O2`,linkerScript:`lds-rv32i.ld`,runtime:[`crt0.S`,`lds-rt.c`],headers:[`lds.h`,`string.h`,`g3d.h`,`uart.h`,`vga_text.h`,`tilesprite.h`,`lds_task.h`,`lds_preempt.h`,`new`,`initializer_list`,`utility`]};let J=/* #__PURE__ */ Object.assign({"../../../toolchain/rv32i/build.json":e,"../../../toolchain/rv32i/crt0-v.S":t,"../../../toolchain/rv32i/crt0.S":n,"../../../toolchain/rv32i/freertos/include/FreeRTOS.h":r,"../../../toolchain/rv32i/freertos/include/StackMacros.h":i,"../../../toolchain/rv32i/freertos/include/atomic.h":a,"../../../toolchain/rv32i/freertos/include/croutine.h":o,"../../../toolchain/rv32i/freertos/include/deprecated_definitions.h":s,"../../../toolchain/rv32i/freertos/include/event_groups.h":c,"../../../toolchain/rv32i/freertos/include/list.h":l,"../../../toolchain/rv32i/freertos/include/message_buffer.h":u,"../../../toolchain/rv32i/freertos/include/mpu_prototypes.h":d,"../../../toolchain/rv32i/freertos/include/mpu_syscall_numbers.h":f,"../../../toolchain/rv32i/freertos/include/mpu_wrappers.h":p,"../../../toolchain/rv32i/freertos/include/newlib-freertos.h":m,"../../../toolchain/rv32i/freertos/include/picolibc-freertos.h":h,"../../../toolchain/rv32i/freertos/include/portable.h":g,"../../../toolchain/rv32i/freertos/include/projdefs.h":_,"../../../toolchain/rv32i/freertos/include/queue.h":v,"../../../toolchain/rv32i/freertos/include/semphr.h":y,"../../../toolchain/rv32i/freertos/include/stack_macros.h":b,"../../../toolchain/rv32i/freertos/include/stream_buffer.h":x,"../../../toolchain/rv32i/freertos/include/task.h":S,"../../../toolchain/rv32i/freertos/include/timers.h":C,"../../../toolchain/rv32i/freertos/lds/FreeRTOSConfig.h":w,"../../../toolchain/rv32i/freertos/lds/lds_freertos.c":T,"../../../toolchain/rv32i/freertos/lds/stdlib.h":ee,"../../../toolchain/rv32i/freertos/list.c":te,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions/freertos_risc_v_chip_specific_extensions.h":ne,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/port.c":re,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portASM.S":ie,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portContext.h":ae,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portmacro.h":oe,"../../../toolchain/rv32i/freertos/portable/MemMang/heap_4.c":se,"../../../toolchain/rv32i/freertos/queue.c":ce,"../../../toolchain/rv32i/freertos/tasks.c":le,"../../../toolchain/rv32i/freertos/timers.c":ue,"../../../toolchain/rv32i/g3d.h":de,"../../../toolchain/rv32i/initializer_list":fe,"../../../toolchain/rv32i/lds-rt.c":pe,"../../../toolchain/rv32i/lds-rv32i.ld":me,"../../../toolchain/rv32i/lds-v.ld":he,"../../../toolchain/rv32i/lds.h":ge,"../../../toolchain/rv32i/lds_preempt.h":_e,"../../../toolchain/rv32i/lds_task.h":ve,"../../../toolchain/rv32i/new":ye,"../../../toolchain/rv32i/string.h":be,"../../../toolchain/rv32i/tilesprite.h":xe,"../../../toolchain/rv32i/uart.h":E,"../../../toolchain/rv32i/utility":D,"../../../toolchain/rv32i/vga_text.h":O});function Be(){let e=ze,t=Object.fromEntries(Object.entries(J).map(([e,t])=>[e.slice(25),t])),n={};for(let r of I(e)){if(typeof t[r]!=`string`)throw Error(`toolchain/rv32i/${r} is missing from the bundle`);n[r]=t[r]}for(let[r,i]of Object.entries(t))Ae(e,r)&&(n[r]=i);return{build:e,files:n}}let Y=self,X=e=>Y.postMessage(e);var Z=class extends Error{kind;constructor(e,t){super(t),this.kind=e}};let Ve=e=>[...new Uint8Array(e)].map(e=>e.toString(16).padStart(2,`0`)).join(``);async function He(e){let t=Object.keys(e.pins),n=t.reduce((t,n)=>t+e.pins[n].bytes,0),r={},i=()=>X({type:`download`,id:e.id,loaded:Object.values(r).reduce((e,t)=>e+t,0),total:n}),a=null;try{a=e.cacheName&&typeof caches<`u`?await caches.open(e.cacheName):null}catch{a=null}return Object.fromEntries(await Promise.all(t.map(async t=>{let n=e.pins[t],o=new URL(t,e.baseUrl).href,s=async e=>e.length===n.bytes&&Ve(await crypto.subtle.digest(`SHA-256`,e))===n.sha256,c=a?await a.match(o):void 0;if(c){let e=new Uint8Array(await c.arrayBuffer());if(await s(e))return r[t]=n.bytes,i(),[t,e];await a?.delete(o)}let l;try{l=await fetch(o)}catch(e){throw new Z(`download`,`${t}: ${e instanceof Error?e.message:String(e)}`)}if(!l.ok||!l.body)throw new Z(`download`,`${t}: HTTP ${l.status}`);let u=l.body.getReader(),d=[],f=0;for(;;){let{done:e,value:a}=await u.read();if(e)break;d.push(a),f+=a.length,r[t]=Math.min(f,n.bytes),i()}let p=new Uint8Array(f),m=0;for(let e of d)p.set(e,m),m+=e.length;if(!await s(p))throw new Z(`integrity`,`${t}: the file does not match its pinned SHA-256`);try{await a?.put(o,new Response(p,{headers:{"Content-Type":l.headers.get(`Content-Type`)??`application/octet-stream`}}))}catch{}return[t,p]})))}async function Q(e){let t=URL.createObjectURL(new Blob([e],{type:`text/javascript`}));try{return(await import(
+`),a=[],o=[],s=null;for(let e of i){if(e.trim()===``||De.test(e.trim()))continue;let t=Te.exec(e);if(t){o.push({file:n(t[1]).file,line:Number(t[2])});continue}if(s&&e.startsWith(`>>>`)){let t=Ee.exec(e.trim());if(t&&!/\.o$/i.test(t[1])){let e=n(t[1]),r=t[2]?Number(t[2]):null;s.file===null?(s.file=e.file,s.line=r,e.system&&(s.system=!0)):(s.related||=[]).push({file:e.file,line:r})}continue}s=null;let i=we.exec(e);if(i){s={file:null,line:null,col:null,severity:i[1].toLowerCase(),message:r(i[2]),tool:`ld.lld`},a.push(s),o=[];continue}let c=Ce.exec(e);if(c){let e=c[1].toLowerCase(),t=e===`fatal error`?`error`:e;a.push({file:null,line:null,col:null,severity:t,message:r(c[2]),tool:`clang`}),o=[];continue}let l=Se.exec(e);if(l){let e=n(l[1]),t=l[4],i=t===`fatal error`?`error`:t===`remark`?`note`:t,s={file:e.file,line:Number(l[2]),col:l[3]?Number(l[3]):null,severity:i,message:r(l[5]),tool:`clang`};e.system&&(s.system=!0),o.length&&(s.includedFrom=o),o=[],a.push(s)}}return a.some(e=>e.tool===`ld.lld`&&e.severity===`error`)?a.filter(e=>!(e.tool===`clang`&&e.file===null&&/^linker command failed/.test(e.message))):a}function Ae(e,t){if(!e.targets)return t===void 0?{flags:[],linkerScript:e.linkerScript,runtime:e.runtime,includes:[]}:null;let n=t??e.defaultTarget;if(n===void 0||!Object.hasOwn(e.targets,n))return null;let r=e.targets[n];return{flags:r.flags,linkerScript:r.linkerScript??e.linkerScript,runtime:r.runtime??e.runtime,includes:r.includes??[]}}function I(e){let t=/* @__PURE__ */ new Set([...e.runtime,...e.headers??[],e.linkerScript]);for(let n of Object.values(e.targets??{})){for(let e of n.runtime??[])t.add(e);n.linkerScript&&t.add(n.linkerScript)}return[...t]}function je(e){return[...new Set(Object.values(e.targets??{}).flatMap(e=>e.includes??[]))]}function Me(e,t){if(I(e).includes(t))return!0;let n=t.lastIndexOf(`/`);return n>0&&je(e).includes(t.slice(0,n))&&/\.(h|hh|hpp|inc)$/i.test(t)}function L(e,t){return n=>new Promise((r,i)=>{e({...n,instantiateWasm(e,n){return WebAssembly.instantiate(t,e).then(e=>n(e,t),i),{}}}).then(r,i)})}let Ne=[`-O0`,`-O1`,`-O2`,`-Os`],R=/\.(c|cc|cpp|cxx|s)$/i,Pe=/\.(h|hh|hpp|hxx|inc)$/i,Fe=/\.(cc|cpp|cxx)$/i,Ie=/\.S$/,z={files:64,fileBytes:1048576,inputBytes:4194304,elfBytes:16777216,logBytes:1048576},B=`/lds`,V=`${B}/src`,H=`${B}/tmp`,U=`${B}/toolchain/rv32i`,W=`/resource`,G={srcDir:V,tmpDir:H,toolchainDir:U,isWin:!1},K=(e,t,n)=>({ok:!1,error:{kind:e,message:t},log:``,diagnostics:[],...n}),Le=e=>typeof e==`string`?new TextEncoder().encode(e).length:e.length;function Re(e){return e.filter(e=>e.startsWith(`-Wl,`)).flatMap(e=>e.slice(4).split(`,`))}function ze(e){return e.filter(e=>!e.startsWith(`-Wl,`)&&!e.startsWith(`-fuse-ld=`))}async function q(e,t,n,r,i,a,o){let s=``,c=e=>{if(o.left<=0)return;let t=`${e}\n`;o.left-=t.length,s+=t},l=await e({noInitialRun:!0,thisProgram:t,print:c,printErr:c}),u=(e,t)=>{let n=e.split(`/`).slice(0,-1).join(`/`);n&&l.FS.mkdirTree(n),l.FS.writeFile(e,t)};for(let[e,t]of Object.entries(r))u(e,t);for(let e of i)l.FS.mkdirTree(e.split(`/`).slice(0,-1).join(`/`));l.FS.mkdirTree(a),l.FS.chdir(a);let d;try{d=l.callMain(n)}catch(e){let n=e?.status;typeof n==`number`?d=n:(d=134,c(`${t}: error: the compiler stopped: ${e instanceof Error?e.message:String(e)}`))}let f={};for(let e of i)try{f[e]=l.FS.readFile(e)}catch{}return{exitCode:d,output:s,files:f}}async function J(e,t,n,r={}){let i=Date.now(),a=n.optimization;if(a!==void 0&&!Ne.includes(a))return K(`bad-request`,`Unknown optimization level`);let o=n.files&&typeof n.files==`object`&&!Array.isArray(n.files)?Object.entries(n.files):[];if(o.length===0)return K(`bad-request`,`No source files`);if(o.length>z.files)return K(`bad-request`,`Too many files`);let s=0,c=/* @__PURE__ */ new Set;for(let[e,t]of o){if(!j(e))return K(`bad-request`,`Unsafe file name: ${e}`);if(!R.test(e)&&!Pe.test(e))return K(`bad-request`,`Not a C / C++ source or header: ${e}`);let n=e.replace(/\\/g,`/`).toLowerCase();if(c.has(n))return K(`bad-request`,`Duplicate file name: ${e}`);if(c.add(n),typeof t!=`string`&&!(t instanceof Uint8Array))return K(`bad-request`,`Bad file data: ${e}`);let r=Le(t);if(r>z.fileBytes)return K(`bad-request`,`File too large: ${e}`);s+=r}if(s>z.inputBytes)return K(`bad-request`,`Source files too large`);let l=o.map(([e])=>e.replace(/\\/g,`/`)).filter(e=>R.test(e));if(l.length===0)return K(`bad-request`,`No file to compile (only headers)`);let{build:u}=t,d=Ae(u,n.target);if(!d)return K(`bad-request`,`Unknown target`);let f={};for(let[e,t]of o)f[`${V}/${e.replace(/\\/g,`/`)}`]=t;for(let[e,n]of Object.entries(t.files))f[`${U}/${e}`]=n;let p={...f};for(let[t,n]of Object.entries(e.resource))p[`${W}/include/${t}`]=n;let m=[...d.runtime.map(e=>({path:`${U}/${e}`,label:`${U}/${e}`})),...l.map(e=>({path:e,label:e}))],h=l.some(e=>Fe.test(e)),g=[...ze(u.common),...d.flags,...h?u.cxx:[],a||u.optimization,`-fno-color-diagnostics`,`-fmessage-length=0`,`-resource-dir`,W,`-I${U}`,...d.includes.map(e=>`-I${U}/${e}`)],_={left:z.logBytes},v=``,y=!1,b={},x=m.length+1;for(let[t,n]of m.entries()){r.onStep?.({tool:`clang`,file:n.label,index:t,total:x});let i=n.path.split(`/`).pop(),a=`${H}/${t}-${i.replace(/\.[^.]+$/,``)}.o`,o=n.path,s={},c=[];if(Ie.test(i)){let r=`${H}/${t}-${i}.s`,a=await q(e.clang,`clang`,[...g,`-E`,`-x`,`assembler-with-cpp`,n.path,`-o`,r],p,[r],V,_);if(v+=a.output,a.exitCode!==0||!a.files[r]){y=!0;continue}o=r,s={[r]:a.files[r]},c=[`-x`,`assembler`]}/\.s$/i.test(i)&&(c=[`-Qunused-arguments`,...c]);let l=await q(e.clang,`clang`,[...g,`-c`,...c,o,`-o`,a],{...p,...s},[a],V,_);v+=l.output,l.exitCode!==0||!l.files[a]?y=!0:b[a]=l.files[a]}if(_.left<=0)return K(`output-limit`,`Too much compiler output`,{log:F(v,G).trim(),durationMs:Date.now()-i});let S;if(!y){r.onStep?.({tool:`ld.lld`,file:`program.elf`,index:m.length,total:x});let t=`${B}/out/program.elf`,n=[`-Bstatic`,`-m`,`elf32lriscv`,`-X`,`-T`,`${U}/${d.linkerScript}`,...Re(u.common),...Object.keys(b),`-o`,t],a=await q(e.lld,`ld.lld`,n,{...f,...b},[t],V,_);if(v+=a.output,_.left<=0)return K(`output-limit`,`Too much compiler output`,{log:F(v,G).trim(),durationMs:Date.now()-i});a.exitCode===0&&a.files[t]&&(S=a.files[t])}let C=v.replace(/\r\n/g,`
+`).trim(),w={log:F(C,G),diagnostics:ke(C,G),durationMs:Date.now()-i};return S?S.length>z.elfBytes?K(`output-limit`,`The ELF file is too large`,w):{ok:!0,elf:S,...w}:{ok:!1,...w}}var Be={comment:`How a C / C++ program for the RV32I template is built: clang <common> <target flags> <cxx if any C++ source> <optimization> -I<this folder> -I<this folder>/<include...> -T <linkerScript> <runtime...> <sources...> -o <out.elf>. The target (targets, defaultTarget when a request names none) picks the -march; it may also name its own linkerScript, runtime and includes (folders of this one, searched after it). Read by the desktop app (electron/rv32iCompiler.cjs), by the web edition's WebAssembly clang (src/tools/rv32iClang/core.ts) and by tests/rv32i-c.`,common:[`--target=riscv32-unknown-elf`,`-mabi=ilp32`,`-ffreestanding`,`-nostdlib`,`-ffunction-sections`,`-fdata-sections`,`-fuse-ld=lld`,`-Wl,--gc-sections`,`-Wall`],targets:{rv32i:{comment:`Plain RV32I, no CSR instructions: the v3 template and every sample (the default)`,flags:[`-march=rv32i`]},t:{comment:`LDS-M profile T (docs/design/lds-m-profile.md): RV32I + Zicsr + Zifencei, runs on the privileged template and on the fast core`,flags:[`-march=rv32i_zicsr_zifencei`]},"t-m":{comment:`LDS-M profile T with the M extension: the fast core (RV32IM part) only`,flags:[`-march=rv32im_zicsr_zifencei`]},"t-freertos":{comment:`Profile T with FreeRTOS-Kernel V11.1.0 (toolchain/rv32i/freertos): the kernel, its RISC-V port, heap_4 and lds_freertos.c are built with the program, which includes FreeRTOS.h, task.h, queue.h, semphr.h, timers.h. Both layers`,flags:[`-march=rv32i_zicsr_zifencei`],runtime:[`crt0.S`,`lds-rt.c`,`freertos/tasks.c`,`freertos/queue.c`,`freertos/list.c`,`freertos/timers.c`,`freertos/portable/MemMang/heap_4.c`,`freertos/portable/GCC/RISC-V/port.c`,`freertos/portable/GCC/RISC-V/portASM.S`,`freertos/lds/lds_freertos.c`],includes:[`freertos/lds`,`freertos/include`,`freertos/portable/GCC/RISC-V`,`freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions`]},"t-m-freertos":{comment:`t-freertos with the M extension: the fast core only`,flags:[`-march=rv32im_zicsr_zifencei`],runtime:[`crt0.S`,`lds-rt.c`,`freertos/tasks.c`,`freertos/queue.c`,`freertos/list.c`,`freertos/timers.c`,`freertos/portable/MemMang/heap_4.c`,`freertos/portable/GCC/RISC-V/port.c`,`freertos/portable/GCC/RISC-V/portASM.S`,`freertos/lds/lds_freertos.c`],includes:[`freertos/lds`,`freertos/include`,`freertos/portable/GCC/RISC-V`,`freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions`]},"t-rom":{comment:`Profile T with the template's ROM data port option (docs/design/lds-m-profile.md section 7): RV32I + Zicsr + Zifencei, .rodata and the constructor list in the ROM of 128 KB (lds-rom.ld), so constant tables do not take RAM. The template with the option and the 128 KB ROM (RV32I + ROM Data Port, plain or privileged) and the fast core (profile T, a 128 KB ROM for a program past 64 KB); not the template without it`,flags:[`-march=rv32i_zicsr_zifencei`],linkerScript:`lds-rom.ld`},v:{comment:`Profile V (QEMU virt-like, the OS machine): RV32IMA + Zicsr + Zifencei, everything in RAM at 0x8000_0000 (lds-v.ld, 1 MB, the stack at its top), crt0-v.S (M-mode: mtvec, .bss, exit through the test finisher at 0x0010_0000). The devices are profile V's (16550 UART at 0x1000_0000), not lds.h's`,flags:[`-march=rv32ima_zicsr_zifencei`],linkerScript:`lds-v.ld`,runtime:[`crt0-v.S`,`lds-rt.c`]}},defaultTarget:`rv32i`,cxx:[`-fno-exceptions`,`-fno-rtti`,`-fno-threadsafe-statics`],optimization:`-O2`,linkerScript:`lds-rv32i.ld`,runtime:[`crt0.S`,`lds-rt.c`],headers:[`lds.h`,`string.h`,`g3d.h`,`uart.h`,`vga_text.h`,`tilesprite.h`,`lds_task.h`,`lds_preempt.h`,`lds_gpio.h`,`new`,`initializer_list`,`utility`]};let Ve=/* #__PURE__ */ Object.assign({"../../../toolchain/rv32i/build.json":e,"../../../toolchain/rv32i/crt0-v.S":t,"../../../toolchain/rv32i/crt0.S":n,"../../../toolchain/rv32i/freertos/include/FreeRTOS.h":r,"../../../toolchain/rv32i/freertos/include/StackMacros.h":i,"../../../toolchain/rv32i/freertos/include/atomic.h":a,"../../../toolchain/rv32i/freertos/include/croutine.h":o,"../../../toolchain/rv32i/freertos/include/deprecated_definitions.h":s,"../../../toolchain/rv32i/freertos/include/event_groups.h":c,"../../../toolchain/rv32i/freertos/include/list.h":l,"../../../toolchain/rv32i/freertos/include/message_buffer.h":u,"../../../toolchain/rv32i/freertos/include/mpu_prototypes.h":d,"../../../toolchain/rv32i/freertos/include/mpu_syscall_numbers.h":f,"../../../toolchain/rv32i/freertos/include/mpu_wrappers.h":p,"../../../toolchain/rv32i/freertos/include/newlib-freertos.h":m,"../../../toolchain/rv32i/freertos/include/picolibc-freertos.h":h,"../../../toolchain/rv32i/freertos/include/portable.h":g,"../../../toolchain/rv32i/freertos/include/projdefs.h":_,"../../../toolchain/rv32i/freertos/include/queue.h":v,"../../../toolchain/rv32i/freertos/include/semphr.h":y,"../../../toolchain/rv32i/freertos/include/stack_macros.h":b,"../../../toolchain/rv32i/freertos/include/stream_buffer.h":x,"../../../toolchain/rv32i/freertos/include/task.h":S,"../../../toolchain/rv32i/freertos/include/timers.h":C,"../../../toolchain/rv32i/freertos/lds/FreeRTOSConfig.h":w,"../../../toolchain/rv32i/freertos/lds/lds_freertos.c":T,"../../../toolchain/rv32i/freertos/lds/stdlib.h":ee,"../../../toolchain/rv32i/freertos/list.c":te,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions/freertos_risc_v_chip_specific_extensions.h":ne,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/port.c":re,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portASM.S":ie,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portContext.h":ae,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portmacro.h":oe,"../../../toolchain/rv32i/freertos/portable/MemMang/heap_4.c":se,"../../../toolchain/rv32i/freertos/queue.c":ce,"../../../toolchain/rv32i/freertos/tasks.c":le,"../../../toolchain/rv32i/freertos/timers.c":ue,"../../../toolchain/rv32i/g3d.h":de,"../../../toolchain/rv32i/initializer_list":fe,"../../../toolchain/rv32i/lds-rom.ld":pe,"../../../toolchain/rv32i/lds-rt.c":me,"../../../toolchain/rv32i/lds-rv32i.ld":he,"../../../toolchain/rv32i/lds-v.ld":ge,"../../../toolchain/rv32i/lds.h":_e,"../../../toolchain/rv32i/lds_gpio.h":ve,"../../../toolchain/rv32i/lds_preempt.h":ye,"../../../toolchain/rv32i/lds_task.h":be,"../../../toolchain/rv32i/new":xe,"../../../toolchain/rv32i/string.h":E,"../../../toolchain/rv32i/tilesprite.h":D,"../../../toolchain/rv32i/uart.h":O,"../../../toolchain/rv32i/utility":k,"../../../toolchain/rv32i/vga_text.h":A});function He(){let e=Be,t=Object.fromEntries(Object.entries(Ve).map(([e,t])=>[e.slice(25),t])),n={};for(let r of I(e)){if(typeof t[r]!=`string`)throw Error(`toolchain/rv32i/${r} is missing from the bundle`);n[r]=t[r]}for(let[r,i]of Object.entries(t))Me(e,r)&&(n[r]=i);return{build:e,files:n}}let Y=self,X=e=>Y.postMessage(e);var Z=class extends Error{kind;constructor(e,t){super(t),this.kind=e}};let Ue=e=>[...new Uint8Array(e)].map(e=>e.toString(16).padStart(2,`0`)).join(``);async function We(e){let t=Object.keys(e.pins),n=t.reduce((t,n)=>t+e.pins[n].bytes,0),r={},i=()=>X({type:`download`,id:e.id,loaded:Object.values(r).reduce((e,t)=>e+t,0),total:n}),a=null;try{a=e.cacheName&&typeof caches<`u`?await caches.open(e.cacheName):null}catch{a=null}return Object.fromEntries(await Promise.all(t.map(async t=>{let n=e.pins[t],o=new URL(t,e.baseUrl).href,s=async e=>e.length===n.bytes&&Ue(await crypto.subtle.digest(`SHA-256`,e))===n.sha256,c=a?await a.match(o):void 0;if(c){let e=new Uint8Array(await c.arrayBuffer());if(await s(e))return r[t]=n.bytes,i(),[t,e];await a?.delete(o)}let l;try{l=await fetch(o)}catch(e){throw new Z(`download`,`${t}: ${e instanceof Error?e.message:String(e)}`)}if(!l.ok||!l.body)throw new Z(`download`,`${t}: HTTP ${l.status}`);let u=l.body.getReader(),d=[],f=0;for(;;){let{done:e,value:a}=await u.read();if(e)break;d.push(a),f+=a.length,r[t]=Math.min(f,n.bytes),i()}let p=new Uint8Array(f),m=0;for(let e of d)p.set(e,m),m+=e.length;if(!await s(p))throw new Z(`integrity`,`${t}: the file does not match its pinned SHA-256`);try{await a?.put(o,new Response(p,{headers:{"Content-Type":l.headers.get(`Content-Type`)??`application/octet-stream`}}))}catch{}return[t,p]})))}async function Q(e){let t=URL.createObjectURL(new Blob([e],{type:`text/javascript`}));try{return(await import(
 /* @vite-ignore */
-t)).default}finally{URL.revokeObjectURL(t)}}let $=null;async function Ue(e){let t=await He(e),[n,r,i,a]=await Promise.all([Q(t[`clang.mjs`]),Q(t[`lld.mjs`]),WebAssembly.compile(t[`clang.wasm`]),WebAssembly.compile(t[`lld.wasm`])]);return{clang:L(n,i),lld:L(r,a),resource:JSON.parse(new TextDecoder().decode(t[`resource.json`]))}}Y.onmessage=async e=>{let t=e.data;if(t?.type===`compile`)try{$??=Ue(t);let e;try{e=await $}catch(e){throw $=null,e}let n=await Re(e,Be(),{files:t.files,optimization:t.optimization,target:t.target},{onStep:e=>X({type:`step`,id:t.id,...e})});X({type:`done`,id:t.id,result:n})}catch(e){let n=e instanceof Z?e.kind:`internal`;X({type:`failed`,id:t.id,kind:n,message:e instanceof Error?e.message:String(e)})}}})();
+t)).default}finally{URL.revokeObjectURL(t)}}let $=null;async function Ge(e){let t=await We(e),[n,r,i,a]=await Promise.all([Q(t[`clang.mjs`]),Q(t[`lld.mjs`]),WebAssembly.compile(t[`clang.wasm`]),WebAssembly.compile(t[`lld.wasm`])]);return{clang:L(n,i),lld:L(r,a),resource:JSON.parse(new TextDecoder().decode(t[`resource.json`]))}}Y.onmessage=async e=>{let t=e.data;if(t?.type===`compile`)try{$??=Ge(t);let e;try{e=await $}catch(e){throw $=null,e}let n=await J(e,He(),{files:t.files,optimization:t.optimization,target:t.target},{onStep:e=>X({type:`step`,id:t.id,...e})});X({type:`done`,id:t.id,result:n})}catch(e){let n=e instanceof Z?e.kind:`internal`;X({type:`failed`,id:t.id,kind:n,message:e instanceof Error?e.message:String(e)})}}})();
