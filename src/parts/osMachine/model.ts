@@ -36,15 +36,25 @@ export const RAM_SIZES: readonly number[] = [64 * KB, 256 * KB, 1 * MB, 4 * MB, 
 export const PROFILES: readonly string[] = ['T', 'V'];
 /** The RAM a profile starts with (profile V's programs are wholly in RAM, their stack at its top: lds-v.ld wants 1 MB) */
 export const defaultRam = (profile: string): number => (profile === 'V' ? 16 * MB : 64 * KB);
+/**
+ * A new machine's timebase: profile V's board has a timer clock of its own (10 MHz, its device tree's
+ * timebase-frequency), so MTIME counts real time as on the board; profile T's timer counts the core's cycles, as on
+ * the template. The instruction timebase stays as a deterministic choice (as QEMU's icount)
+ */
+export const defaultTimebase = (profile: string): number => (profile === 'V' ? 10_000_000 : 0);
 /** Profile V's modes: bare (M-mode, as before) and linux (S / U modes, Sv32, the A extension, the built-in SBI) */
 export const MODES: readonly string[] = ['bare', 'linux'];
 /** The RAM the Linux mode wants at least (a kernel and a busybox initramfs) */
 export const LINUX_MIN_RAM = 32 * MB;
-export const DEFAULT_BOOTARGS = 'console=ttyS0 earlycon=sbi';
+export const DEFAULT_BOOTARGS = 'console=ttyS0,115200 earlycon=sbi';
+/** The default before the UART was timed: Linux takes 9600 baud from it, so a machine saved with it takes the new one */
+const OLD_DEFAULT_BOOTARGS = 'console=ttyS0 earlycon=sbi';
 /** The longest bootargs line kept */
 export const BOOTARGS_MAX = 1024;
 /** MTIME's rate: 0 counts instructions, the others are real time */
 export const TIMEBASES: readonly number[] = [0, 10_000, 100_000, 1_000_000, 10_000_000];
+/** The timebase the Linux mode switches to (from the instruction timebase): 10 MHz, as QEMU's virt machine */
+export const LINUX_TIMEBASE_HZ = 10_000_000;
 
 /** The command the window applies through the part's "machine" row */
 export type MachineCommand =
@@ -81,9 +91,9 @@ export function machineState(comp: CircuitComponentInstance): OsMachinePartState
     profile,
     romBytes: pick(s?.romBytes, ROM_SIZES, 64 * KB),
     ramBytes: pick(s?.ramBytes, RAM_SIZES, defaultRam(profile)),
-    timebaseHz: pick(s?.timebaseHz, TIMEBASES, 0),
+    timebaseHz: pick(s?.timebaseHz, TIMEBASES, defaultTimebase(profile)),
     mode: profile === 'V' && s?.mode === 'linux' ? 'linux' : 'bare',
-    bootargs: typeof s?.bootargs === 'string' ? s.bootargs.slice(0, BOOTARGS_MAX) : DEFAULT_BOOTARGS,
+    bootargs: typeof s?.bootargs === 'string' && s.bootargs !== OLD_DEFAULT_BOOTARGS ? s.bootargs.slice(0, BOOTARGS_MAX) : DEFAULT_BOOTARGS,
     ...(typeof s?.elf === 'string' && s.elf ? { elf: s.elf, elfName: typeof s.elfName === 'string' ? s.elfName : 'program.elf', autorun: s.autorun === true } : {}),
   };
 }
@@ -94,7 +104,13 @@ export const isLinux = (s: OsMachinePartState): boolean => s.profile === 'V' && 
 /** The state patch for a new mode: the Linux mode takes at least LINUX_MIN_RAM */
 export function modePatch(s: OsMachinePartState, mode: string): Partial<OsMachinePartState> | null {
   if (!MODES.includes(mode) || s.profile !== 'V') return null;
-  return mode === 'linux' && s.ramBytes < LINUX_MIN_RAM ? { mode, ramBytes: LINUX_MIN_RAM } : { mode };
+  if (mode !== 'linux') return { mode };
+  return {
+    mode,
+    ...(s.ramBytes < LINUX_MIN_RAM ? { ramBytes: LINUX_MIN_RAM } : {}),
+    // Linux keeps time by its timer (uptime, sleep, timestamps): a real-time timebase, unless one was chosen already
+    ...(s.timebaseHz === 0 ? { timebaseHz: LINUX_TIMEBASE_HZ } : {}),
+  };
 }
 
 export function withMachineState(comp: CircuitComponentInstance, patch: Partial<OsMachinePartState>): CircuitComponentInstance {
