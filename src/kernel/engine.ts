@@ -50,9 +50,17 @@ import { DELAY_TYPE, flattenIcs, flatView, kernelFlattenIcs, shellOutputPin, typ
 import { handCopies } from '../utils/handedCopies';
 import { bitSet, flipFlopBanks, kernelGateFast, kernelSlices, setPlace, type FlipFlopBanks } from './gateFast';
 import { findSlices, type Slices } from './slices';
+import { kernelIsland } from './island/flag';
+import { buildIsland, samePlan, type IslandCensus } from './island/build';
+import { Island, type IslandHost, type IslandStats } from './island/runtime';
+import { islandC, type IslandWasmExports } from './island/c';
+import { islandWasmBuilder, sourceKey } from './island/builder';
 
 type C = CircuitComponentInstance;
 type W = CircuitWire;
+
+/** (kernelIsland) The islands' wasm modules by source key (the newest few), for a kernel that builds one again */
+const islandModules = new Map<string, WebAssembly.Module>();
 
 const codeOf = (s: SignalValue | undefined): number => (s === 0 ? 0 : s === 1 ? 1 : s === 'Z' ? BIT_Z : s === 'E' ? BIT_E : BIT_X);
 const valueOf = (c: number): SignalValue => (c === 0 ? 0 : c === 1 ? 1 : c === BIT_Z ? 'Z' : c === BIT_E ? 'E' : 'X');
@@ -260,6 +268,15 @@ export class KernelEngine {
   private viewNets = new Int32Array(0);
   private viewNetN = 0;
   /**
+   * (kernelIsland) Per net: a net a splitter joins that no input group of the island is (islandNetGroup -1) and whose
+   * readers with an evaluator are all the island's members, so only views read it while the island runs; resolveNets
+   * leaves its assignment to flushIsland then. The nets it left, as a list with a flag each
+   */
+  private islandView = new Uint8Array(0);
+  private islandViewDeferred = new Uint8Array(0);
+  private islandViewNets = new Int32Array(0);
+  private islandViewN = 0;
+  /**
    * (kernelSlices, slices.ts) Word slices: on once the kernel is compiled (compile); per part its slice's leader (-1:
    * none) and the slice it leads (-1: none); per group its last word (planes d, v) and the lanes of an internal output
    * not yet written (flushSlices); per slice, whether its words hold its gates' codes; the leader being evaluated or
@@ -278,6 +295,27 @@ export class KernelEngine {
   private sliceFlush = new Int32Array(0);
   private sliceFlushN = 0;
   private evalLead = -1;
+  /**
+   * (kernelIsland, island/) The compiled gate island: on once the kernel is compiled (compile); its members are marked
+   * through its lead, a flip-flop evaluated with the parts that are not pure, whose evaluation is the island's
+   */
+  private readonly islandOn: boolean;
+  private islandReady = false;
+  private island: Island | undefined;
+  private islandMember = new Uint8Array(0);
+  private islandLead = -1;
+  private islandWhy = '';
+  private islandCensus: IslandCensus | undefined;
+  private islandHost: IslandHost | undefined;
+  /** (kernelIsland) Per net its island input group, or -1 (assign reports a change of an input to the active island) */
+  private islandNetGroup: Int32Array | undefined;
+  /**
+   * The island runs its members; else it is suspended (an input it reads was undefined, island/runtime.ts) and the
+   * members run as kernel parts on the reader lists without it (rdPlain) until a settled run finds the inputs defined
+   */
+  private islandActive = false;
+  private rdPlain: [Int32Array<ArrayBuffer>, Int32Array<ArrayBuffer>] | undefined;
+  private rdIsland: [Int32Array<ArrayBuffer>, Int32Array<ArrayBuffer>] | undefined;
   private settling = false;
   private curPos = -1;
   private np: Int32Array;
@@ -322,12 +360,257 @@ export class KernelEngine {
         for (let ci = 0; ci < engine.count; ci++) engine.slotOwner.fill(ci, engine.outBase[ci], engine.outBase[ci + 1]);
         engine.stateOwners = Int32Array.from(engine.kparts.flatMap((kp, ci) => (kp?.writeState && flat.partOwner[ci] >= 0 ? [flat.partOwner[ci]] : [])));
         engine.readySlices();
+        engine.readyIsland();
         return engine;
       }
     }
     const engine = KernelEngine.build(components, wires, options);
     engine?.readySlices();
+    engine?.readyIsland();
     return engine;
+  }
+
+  /** (kernelIsland) The island, once the kernel is compiled; a full start follows (the members' marks go to its lead) */
+  private readyIsland(): void {
+    if (!this.islandOn) return;
+    this.islandReady = true;
+    this.listReaders();
+    this.load();
+  }
+
+  /** (kernelIsland) The island of the flat parts as they stand (listReaders), or none */
+  private buildIslandNow(): void {
+    this.syncIsland();
+    const was = this.island;
+    this.island = undefined;
+    this.islandNetGroup = undefined;
+    this.islandLead = -1;
+    this.islandMember = new Uint8Array(this.count);
+    const found = buildIsland({
+      count: this.count,
+      fOp: this.fOp,
+      fArgAt: this.fArgAt,
+      fArgs: this.fArgs,
+      slotNet: this.slotNet,
+      sWidth: this.sWidth,
+      netWidth: (ni) => this.nets[ni].width,
+      nKind: this.nKind,
+      drvStart: this.drvStart,
+      drvSlot: this.drvSlot,
+      segStart: this.segStart,
+      segs: this.segs,
+      threads: this.thStart.length - 1,
+    });
+    this.islandCensus = found.census;
+    if ('why' in found) {
+      this.islandWhy = found.why;
+      return;
+    }
+    const lead = found.plan.lead;
+    // (the lead is evaluated with the parts that are not pure)
+    if (this.occStart[lead] !== this.occStart[lead + 1] || !this.kparts[lead]) {
+      this.islandWhy = 'lead is pure';
+      return;
+    }
+    this.islandWhy = '';
+    // (the same island again, e.g. after a restart: it keeps its code, a full start follows; a net with no driver that
+    // no splitter joins keeps its value)
+    const same = was !== undefined && samePlan(was.plan, found.plan);
+    this.island = same ? was : new Island(found.plan, (ni) => this.drvStart[ni] === this.drvStart[ni + 1] && this.nKind[ni] !== 2);
+    this.island.restart();
+    this.islandNetGroup = this.island.netGroups(this.nets.length);
+    for (const ci of found.plan.members) this.islandMember[ci] = 1;
+    this.islandLead = lead;
+    this.island.setExternal(Uint8Array.from(found.plan.oSlot, (j) => (this.islandSlotExternal(j) ? 1 : 0)));
+    if (!same) this.requestIslandWasm();
+    this.islandHost = {
+      nd: this.nd,
+      nv: this.nv,
+      fSt: () => this.fSt,
+      fStAt: this.fStAt,
+      drive: (j, d, v) => this.drive(j, d, v, 0, 0),
+    };
+  }
+
+  /**
+   * (kernelIsland) Something but the island evaluates the net of output slot j (or a net on its threads): a part with
+   * an evaluator or a pure part that is no member. Else only views read it (an input port's net of a flat IC too: its
+   * lag is taken after a flush, snapLag), and the island drives it when the kernel is read (flushIsland)
+   */
+  private islandSlotExternal(j: number): boolean {
+    const ni = this.slotNet[j];
+    if (ni < 0) return false;
+    const nets = new Set<number>([ni]);
+    if (this.nKind[ni] === 2)
+      for (let q = this.segStart[ni]; q < this.segStart[ni + 1]; q += 3)
+        for (let t = this.segs[q + 2]; t < this.segs[q + 2] + this.segs[q + 1]; t++) for (let k = this.thStart[t]; k < this.thStart[t + 1]; k++) nets.add(this.thNet[k]);
+    for (const nj of nets) {
+      for (let k = this.rdAllStart[nj]; k < this.rdAllStart[nj + 1]; k++) {
+        const ci = this.rdAllPart[k];
+        if (this.islandMember[ci]) continue;
+        if (this.kparts[ci] || this.occStart[ci] !== this.occStart[ci + 1]) return true;
+      }
+    }
+    return false;
+  }
+
+  /** (kernelIsland) The island's flip-flops' last clock levels into their state words, before they are read or moved */
+  private syncIsland(): void {
+    if (this.islandActive) this.island!.syncState(this.fSt, this.fStAt);
+  }
+
+  /** (kernelIsland) The island's output slots that only views read, driven and resolved before the kernel is read */
+  private flushIsland(): void {
+    if (!this.islandActive) return;
+    if (this.island!.pending()) {
+      this.island!.flush(this.islandHost!);
+      this.resolveNets();
+    }
+    if (this.islandViewN > 0) this.flushIslandViews();
+  }
+
+  /**
+   * (kernelIsland) islandView: the joined nets no input group of the island is and whose readers with an evaluator (a
+   * quiet pin's part too) are all members; none while there is no island
+   */
+  private listIslandViews(): void {
+    const nn = this.island !== undefined ? this.nets.length : 0;
+    this.islandView = new Uint8Array(nn);
+    this.islandViewDeferred = new Uint8Array(nn);
+    this.islandViewNets = new Int32Array(nn);
+    this.islandViewN = 0;
+    for (let ni = 0; ni < nn; ni++) {
+      // (a width error's value never changes: resolveNets could not count its change)
+      if (this.nKind[ni] !== 2 || this.islandNetGroup![ni] >= 0 || this.nMask[ni] === 0) continue;
+      let read = false;
+      for (let k = this.rdAllStart[ni]; k < this.rdAllStart[ni + 1] && !read; k++) {
+        const ci = this.rdAllPart[k];
+        if (!this.islandMember[ci] && (this.kparts[ci] || this.occStart[ci] !== this.occStart[ci + 1])) read = true;
+      }
+      if (!read) this.islandView[ni] = 1;
+    }
+  }
+
+  /**
+   * (kernelIsland) The nets resolveNets left for later, each assigned once from its threads. Such a net marks only the
+   * island's lead, whose evaluation loads no net but its input groups' (a spare evaluation does nothing), so assigning
+   * it later gives the same values to every evaluation; resolveNets counted its change for the wave already
+   */
+  private flushIslandViews(): void {
+    const n = this.islandViewN;
+    this.islandViewN = 0;
+    for (let i = 0; i < n; i++) {
+      const nj = this.islandViewNets[i];
+      this.islandViewDeferred[nj] = 0;
+      let d = 0;
+      let v = 0;
+      let z = 0;
+      let e = 0;
+      let conf = 0;
+      const sTo = this.segStart[nj + 1];
+      for (let q = this.segStart[nj]; q < sTo; q += 3) {
+        const b = this.segs[q];
+        const len = this.segs[q + 1];
+        const tt = this.segs[q + 2];
+        d |= gather(this.td, len, tt) << b;
+        v |= gather(this.tv, len, tt) << b;
+        z |= gather(this.tz, len, tt) << b;
+        e |= gather(this.te, len, tt) << b;
+        conf |= gather(this.tConf, len, tt);
+      }
+      // (as assign, but its readers are not marked: they are the island's members, which read no such net)
+      const m = this.nMask[nj];
+      d &= m;
+      v &= d;
+      z &= m & ~d;
+      e &= m & ~d & ~z;
+      const c = conf !== 0 ? 1 : 0;
+      const valueChanged = this.nd[nj] !== d || this.nv[nj] !== v || this.nz[nj] !== z || this.ne[nj] !== e;
+      if (!valueChanged && this.nConf[nj] === c) continue;
+      this.nd[nj] = d;
+      this.nv[nj] = v;
+      this.nz[nj] = z;
+      this.ne[nj] = e;
+      this.nConf[nj] = c;
+      if (!this.nStale[nj]) {
+        this.nStale[nj] = 1;
+        this.staleNets[this.staleNetN++] = nj;
+      }
+      if (valueChanged && this.logging && this.nHasWires[nj]) this.netLogged[nj] = 1;
+    }
+  }
+
+  /**
+   * (kernelIsland) When the host builds wasm (builder.ts: the desktop's sim worker), the island's chunk loop as C is
+   * built in the background and runs the chunks once it is ready, if the island is still this one; else it stays JS
+   */
+  private requestIslandWasm(): void {
+    const builder = islandWasmBuilder();
+    const island = this.island;
+    if (!builder || !island) return;
+    const { rStart, rChunk } = island.readers();
+    const source = islandC(island.plan, rStart, rChunk);
+    const key = sourceKey(source);
+    const swapIn = (mod: WebAssembly.Module): void => {
+      try {
+        island.useWasm(new WebAssembly.Instance(mod).exports as unknown as IslandWasmExports);
+      } catch (e) {
+        console.warn('island wasm not used:', e);
+      }
+    };
+    // (a kernel compiled again builds the same island: its module at once)
+    const known = islandModules.get(key);
+    if (known) {
+      swapIn(known);
+      return;
+    }
+    builder({ key, source }).then(
+      (bytes) => {
+        if (!bytes) return;
+        let mod: WebAssembly.Module;
+        try {
+          mod = new WebAssembly.Module(bytes as Uint8Array<ArrayBuffer>);
+        } catch (e) {
+          console.warn('island wasm not used:', e);
+          return;
+        }
+        islandModules.set(key, mod);
+        if (islandModules.size > 4) islandModules.delete(islandModules.keys().next().value!);
+        if (this.island === island) swapIn(mod);
+      },
+      () => undefined,
+    );
+  }
+
+  /**
+   * (kernelIsland) The island's evaluation found an undefined input: the members run as kernel parts from the next
+   * wave, on the nets and state words the island left (its waiting outputs driven first)
+   */
+  private suspendIsland(): void {
+    const island = this.island!;
+    island.syncState(this.fSt, this.fStAt);
+    island.flush(this.islandHost!);
+    // (the members read their nets as kernel parts from now on)
+    if (this.islandViewN > 0) this.flushIslandViews();
+    this.islandActive = false;
+    [this.rdStart, this.rdPart] = this.rdPlain!;
+    for (const ci of island.plan.members) this.mark(ci);
+  }
+
+  /** (kernelIsland) After a settled run: a suspended island whose inputs are all defined runs again, afresh */
+  private resumeIsland(): boolean {
+    const island = this.island!;
+    if (!island.inputsDefined(this.islandHost!)) return false;
+    this.islandActive = true;
+    [this.rdStart, this.rdPart] = this.rdIsland!;
+    island.restart();
+    this.mark(this.islandLead);
+    return true;
+  }
+
+  /** (kernelIsland) The island's census and counters, or why there is none (tests, measurements) */
+  islandInfo(): { why: string; census?: IslandCensus; stats?: IslandStats } {
+    return { why: this.island ? '' : this.islandReady ? this.islandWhy : 'off', census: this.islandCensus, stats: this.island?.stats };
   }
 
   /** (kernelSlices) The slices, once the flat circuit is known (its input ports' nets are written early) */
@@ -630,7 +913,9 @@ export class KernelEngine {
         return this.components;
       },
     }));
-    this.slicesOn = kernelSlices() && !this.unit;
+    // (the island and the slices both take the flat gates: the island wins)
+    this.islandOn = kernelIsland() && this.gateFast && !this.unit;
+    this.slicesOn = kernelSlices() && !this.unit && !this.islandOn;
     this.sliceLead = new Int32Array(count).fill(-1);
     this.sliceOfLead = new Int32Array(count).fill(-1);
     this.fOp = new Uint8Array(count);
@@ -645,29 +930,46 @@ export class KernelEngine {
 
   /** The parts a change of each net marks: its readers but the pins their parts call quiet (KernelPart.quiet) */
   private listReaders(): void {
-    const start = new Int32Array(this.nets.length + 1);
-    const parts: number[] = [];
+    // (kernelIsland) the nets left for later take their values on the lists they were left on
+    if (this.islandViewN > 0) this.flushIslandViews();
+    if (this.islandReady) this.buildIslandNow();
     // (kernelGateFast) a flip-flop in a bank is marked through its bank's leader, once per net
     const banks = this.gateFast ? this.listBanks() : undefined;
     if (this.gateFast) this.listFastGates();
-    const seen = banks && new Int32Array(this.count).fill(-1);
-    for (let ni = 0; ni < this.nets.length; ni++) {
-      for (let k = this.rdAllStart[ni]; k < this.rdAllStart[ni + 1]; k++) {
-        let ci = this.rdAllPart[k];
-        // (a part that is not pure and has no evaluator is never marked: a flat IC's port shells, LEDs)
-        if (!this.kparts[ci] && this.occStart[ci] === this.occStart[ci + 1]) continue;
-        if (this.kparts[ci]?.quiet?.includes(this.rdAllInput[k])) continue;
-        if (banks) {
-          ci = banks.leader[ci];
-          if (seen![ci] === ni) continue;
-          seen![ci] = ni;
+    // (kernelIsland) a member is marked through the island's lead, once per net; the lists without that too (rdPlain)
+    const lists = (island: boolean): [Int32Array<ArrayBuffer>, Int32Array<ArrayBuffer>] => {
+      const start = new Int32Array(this.nets.length + 1);
+      const parts: number[] = [];
+      const seen = banks && new Int32Array(this.count).fill(-1);
+      let leadSeen = -1;
+      for (let ni = 0; ni < this.nets.length; ni++) {
+        for (let k = this.rdAllStart[ni]; k < this.rdAllStart[ni + 1]; k++) {
+          let ci = this.rdAllPart[k];
+          // (a part that is not pure and has no evaluator is never marked: a flat IC's port shells, LEDs)
+          if (!this.kparts[ci] && this.occStart[ci] === this.occStart[ci + 1]) continue;
+          if (this.kparts[ci]?.quiet?.includes(this.rdAllInput[k])) continue;
+          if (island && this.islandMember[ci]) {
+            if (leadSeen === ni) continue;
+            leadSeen = ni;
+            parts.push(this.islandLead);
+            continue;
+          }
+          if (banks) {
+            ci = banks.leader[ci];
+            if (seen![ci] === ni) continue;
+            seen![ci] = ni;
+          }
+          parts.push(ci);
         }
-        parts.push(ci);
+        start[ni + 1] = parts.length;
       }
-      start[ni + 1] = parts.length;
-    }
-    this.rdStart = start;
-    this.rdPart = Int32Array.from(parts);
+      return [start, Int32Array.from(parts)];
+    };
+    [this.rdStart, this.rdPart] = lists(this.island !== undefined);
+    this.rdIsland = this.island !== undefined ? [this.rdStart, this.rdPart] : undefined;
+    this.rdPlain = this.island !== undefined ? lists(false) : undefined;
+    this.islandActive = this.island !== undefined;
+    this.listIslandViews();
     if (this.gateFast) this.listViewNets();
     if (this.slicesReady) this.buildSlices();
   }
@@ -732,7 +1034,7 @@ export class KernelEngine {
     const key = (ni: number): string =>
       ni >= 0 && this.drvStart[ni] === this.drvStart[ni + 1] && this.nKind[ni] !== 2 ? `c${this.nKind[ni] === 3 ? 'w' : this.nPull[ni]}` : String(ni);
     this.banks = flipFlopBanks(this.count, (ci) => {
-      if (this.fOp[ci] !== FLAT_FLIPFLOP) return undefined;
+      if (this.fOp[ci] !== FLAT_FLIPFLOP || this.islandMember[ci]) return undefined;
       const a = this.fArgAt[ci];
       const trig = g[a + 1];
       if (trig !== FLAT_TRIG_RISING && trig !== FLAT_TRIG_FALLING) return undefined;
@@ -975,6 +1277,9 @@ export class KernelEngine {
     this.nStale.fill(0);
     this.staleNetN = 0;
     this.nSynced.fill(0);
+    // (kernelIsland) every net is assigned afresh
+    for (let i = 0; i < this.islandViewN; i++) this.islandViewDeferred[this.islandViewNets[i]] = 0;
+    this.islandViewN = 0;
     this.wOk.fill(0);
     this.wsOk.fill(0);
     this.netDirty.fill(1);
@@ -992,6 +1297,8 @@ export class KernelEngine {
     this.npN = 0;
     this.npSorted = true;
     this.settling = false;
+    this.syncIsland();
+    this.island?.restart();
     for (let ci = 0; ci < this.count; ci++) this.mark(ci);
     this.changed = false;
     this.settledRun = false;
@@ -1049,6 +1356,8 @@ export class KernelEngine {
    * settle, a place after the one being evaluated is taken in this pass, else the part waits for the next pass
    */
   private mark(ci: number): void {
+    // (kernelIsland) a member is evaluated with the island, as its lead
+    if (this.islandActive && this.islandMember[ci]) ci = this.islandLead;
     // (kernelSlices) a member of a slice is evaluated with it, at its leader's place
     if (this.slices !== undefined) {
       const lead = this.sliceLead[ci];
@@ -1112,6 +1421,11 @@ export class KernelEngine {
 
   /** A flat part's evaluation; true when its state changed */
   private evalFlat(ci: number, op: number): boolean {
+    if (ci === this.islandLead && this.islandActive) {
+      const changed = this.island!.evaluate(this.islandHost!);
+      if (this.island!.undefinedInput) this.suspendIsland();
+      return changed;
+    }
     if (op === FLAT_GATE) return this.evalGate(this.fArgAt[ci]);
     if (this.banks && this.banks.bankOf[ci] >= 0) return this.evalBank(this.banks.bankOf[ci]);
     return this.evalFlipFlop(this.fArgAt[ci], this.fStAt[ci]);
@@ -1521,6 +1835,10 @@ export class KernelEngine {
     this.nz[ni] = z;
     this.ne[ni] = e;
     this.nConf[ni] = conf;
+    if (valueChanged && this.islandActive) {
+      const g = this.islandNetGroup![ni];
+      if (g >= 0) this.island!.noteInput(g);
+    }
     if (!this.nStale[ni]) {
       this.nStale[ni] = 1;
       this.staleNets[this.staleNetN++] = ni;
@@ -1814,9 +2132,21 @@ export class KernelEngine {
         this.toAssign[assignN++] = ni;
       }
     }
+    // (kernelIsland) while the island runs, a net only views read waits for flushIsland (one assigned once already: a
+    // thread of it changed, so its value or conflict did, which counts as the wave's change when it has wires); not
+    // while the wave logs changes (oscillation marks)
+    const defer = this.islandActive && !this.logging;
     for (let i = 0; i < assignN; i++) {
       const ni = this.toAssign[i];
       this.netSeen[ni] = 0;
+      if (defer && this.islandView[ni] && this.nSynced[ni]) {
+        if (this.nHasWires[ni]) this.changed = true;
+        if (!this.islandViewDeferred[ni]) {
+          this.islandViewDeferred[ni] = 1;
+          this.islandViewNets[this.islandViewN++] = ni;
+        }
+        continue;
+      }
       let d = 0;
       let v = 0;
       let z = 0;
@@ -2182,6 +2512,8 @@ export class KernelEngine {
       if (!settled) this.noteLag();
     }
     this.settledRun = settled;
+    // (a resumed island is marked: the run is not settled for a warm start)
+    if (settled && this.island !== undefined && !this.islandActive && this.resumeIsland()) this.settledRun = false;
     if (settled) {
       osc = undefined;
       // Unit delay and fast mode: the circuit can settle while an IC keeps oscillating inside with steady outputs
@@ -2249,6 +2581,7 @@ export class KernelEngine {
 
   /** The input ports' nets as the pure parts left them in the last wave (lag) */
   private snapLag(): void {
+    this.flushIsland();
     const nets = this.flat!.inNets;
     const p = (this.lagPlanes ??= new Int32Array(4 * nets.length));
     for (let k = 0; k < nets.length; k++) {
@@ -2261,6 +2594,7 @@ export class KernelEngine {
   }
 
   private noteLag(): void {
+    this.flushIsland();
     const nets = this.flat!.inNets;
     const p = this.lagPlanes!;
     for (let k = 0; k < nets.length; k++) {
@@ -2389,6 +2723,7 @@ export class KernelEngine {
    * states: the parts' states too
    */
   writeBack(states = true): void {
+    this.flushIsland();
     for (let i = 0; i < this.staleSlotN; i++) {
       const j = this.staleSlots[i];
       this.sStale[j] = 0;
@@ -2420,6 +2755,7 @@ export class KernelEngine {
     }
     this.staleNetN = 0;
     if (states) {
+      this.syncIsland();
       // (the parts with a state to write, listed again after the parts are compiled anew)
       if (this.writersOf !== this.kparts) {
         this.writersOf = this.kparts;
@@ -2442,6 +2778,7 @@ export class KernelEngine {
 
   /** An input pin (one that reads its net) as the engine leaves it after the net was last resolved */
   readerView(pin: CircuitPin): PinView {
+    this.flushIsland();
     const ni = this.netOfPin.get(pin.id);
     if (ni === undefined) return { value: pin.value, bits: pin.bits };
     const w = this.nets[ni].width;
@@ -2503,6 +2840,7 @@ export class KernelEngine {
    * `at`; whether they differ from what was there
    */
   copyNet(ni: number, into: Int32Array, at: number): boolean {
+    this.flushIsland();
     const d = this.nd[ni];
     const v = this.nv[ni];
     const z = this.nz[ni];
@@ -2539,6 +2877,8 @@ export class KernelEngine {
     into[2] = 0;
     into[3] = 0;
     if (src >= 0) {
+      // (a delay part reads it within a wave: no net it reads waits, so only a net left for later is flushed)
+      if (this.islandViewDeferred[src]) this.flushIsland();
       const nw = this.nets[src].width;
       // (a width error reads x)
       if (nw <= 0 || (w !== 1 && nw !== w)) return;
@@ -2571,6 +2911,7 @@ export class KernelEngine {
 
   /** Output `idx` of part ci as the engine leaves it: what it drives, or its net's value when it reads the net (a tunnel) */
   outputPinView(ci: number, idx: number): PinView {
+    this.flushIsland();
     const pin = this.components[ci].outputs[idx];
     this.readerPins ??= new Set(this.netReaders.flat());
     return this.readerPins.has(pin) ? this.readerView(pin) : this.outputView(ci, idx);
@@ -2593,6 +2934,7 @@ export class KernelEngine {
    * planes only (no write-back), so the debugger can read the PC after every run (v2.0 C-5)
    */
   outputWord(ci: number, idx: number): number | null {
+    this.flushIsland();
     // A flattened IC's output: what the net of its pin on the shell holds
     const shellPin = this.flat ? shellOutputPin(this.flat, ci, idx) : undefined;
     if (shellPin) {
@@ -2628,6 +2970,7 @@ export class KernelEngine {
 
   /** Part ci's state as its evaluator holds it, into its object (before something outside changes the object) */
   writePartState(ci: number): void {
+    if (this.islandMember[ci]) this.syncIsland();
     this.kparts[ci]?.writeState?.(this.components[ci].state);
   }
 
@@ -2636,6 +2979,7 @@ export class KernelEngine {
    * wave; the flat parts move only when ci was or is one, the oscillation candidates change only by ci
    */
   recompilePart(ci: number): void {
+    this.syncIsland();
     this.steadyDriven[ci] = 0;
     const hook = this.defs[ci]?.kernel;
     if (hook && 'compile' in hook) {
