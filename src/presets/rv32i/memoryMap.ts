@@ -56,6 +56,68 @@ export const RV32I_TILESPRITE = { slot: 2, timing: 0, label: 'TILE/SPRITE' } as 
 export const COLOR_BLOCKS = { clockHz: 4200, timing: -2, frameCycles: 105, scale: 2 } as const;
 export const COLOR_BLOCKS_PRESET_ID = 'rv32i_color_blocks';
 export const RV32I_VGA_TEXT = { slot: 4, regSlot: 7, layout: '20x15', mode: '160x120', label: 'VGA TEXT', timingLabel: 'VGA TIMING', monitorLabel: 'VGA MONITOR' } as const;
+/**
+ * The gate-level 2D GPU (v5 GPU stages 1, 2 and 3a, gpu2d/): slot 1 (0xF000_1200) of the gate-level game console. A store to any
+ * word of the slot queues one command word; a load from it reads the status. Command word (gpu2d/model.ts):
+ *   bits 4:0 X0, 9:5 Y0, 14:10 X1, 19:15 Y1, 23:20 colour, 24 LINE (0: fill the rectangle of corners (X0, Y0) and
+ *   (X1, Y1), in either order; 1: a Bresenham line from (X0, Y0) to (X1, Y1))
+ *   bit 25 SPRITE (v5 GPU stage 2): draw sprite N (bits 11:10) with its top left corner at (X0, Y0) in the colour;
+ *   its 1 bits are drawn, its 0 bits leave the screen as it is, the part past the screen's right or bottom edge is cut
+ *   bit 26 ROW: write row R (bits 10:8) of sprite N (bits 12:11) with the bits 7:0 (bit 7 the leftmost pixel); it
+ *   goes through the queue like a drawing, so a sprite drawn before the store still uses the row it had
+ *   bit 27 TRI (v5 GPU stage 3a): a filled triangle in two words, bit 24 telling them apart: 0 the first, corners 0
+ *   and 1 (X0, Y0, X1, Y1 in bits 19:0, kept in the chip); 1 the second, corner 2 (bits 4:0 X2, 9:5 Y2) and the
+ *   colour, which draws it: the pixels whose centres the three edges hold (the top-left rule on the edges)
+ * TRI comes before ROW, ROW before SPRITE, SPRITE before LINE. The chip keeps `sprites` sprites of `size` x `size`
+ * pixels.
+ * Status: bit 0 BUSY (a command is drawing or queued), bit 1 FULL (the queue holds `queue` commands: a store now is
+ * dropped). The GPU draws one pixel a clock cycle on the console's screen, after a setup cycle per command (a ROW
+ * store and a triangle's first word take just that cycle, a triangle's second word five, then a pixel a cycle over
+ * the triangle's bounding box); a pixel store of the CPU takes the screen that cycle and the GPU waits
+ */
+export const RV32I_GPU2D = {
+  slot: 1,
+  queue: 4,
+  sprites: 4,
+  size: 8,
+  label: 'GPU 2D',
+  bits: { x0: 0, y0: 5, x1: 10, y1: 15, colour: 20, line: 24, sprite: 25, row: 26, tri: 27, index: 10, rowData: 0, rowNo: 8, rowSprite: 11, triSecond: 24, x2: 0, y2: 5 },
+} as const;
+/**
+ * The gate-level 3D vertex transform (v5 GPU stage 3b, xform3d/): slot 2 (0xF000_1400) of the gate-level 2D GPU console.
+ * Every register is three signed 10-bit fields, bits 9:0, 19:10 and 29:20 (bits 31:30 are not read):
+ *   +00 ROW0, +04 ROW1, +08 ROW2  the rotation matrix, row r = (M[r][0], M[r][1], M[r][2]), signed 2.8 (256 = 1.0)
+ *   +0C T                         the translation (TX, TY, TZ), signed 4.6 (64 = 1.0)
+ *   +10 VERTEX                    the vertex (X, Y, Z), signed 4.6; the store starts the transform (a store while
+ *                                 BUSY starts it again with the new vertex)
+ * The register is address bits 4:2 (the slot's word register, EXP_A, bits 2:0); 5-7 take nothing.
+ * The chip computes eye = M v + T (exactly, in units of 2^-14), then the screen point of a 32 x 32 screen with the
+ * eye at the origin looking along +Z, X right, Y up and a focal length of `focal` pixels:
+ *   X = 16 + floor(32 eye.x / eye.z), Y = 15 - floor(32 eye.y / eye.z)
+ * OFF when eye.z < `near` (0.25) or X or Y is not on the screen (xform3d/model.ts xform3dExact).
+ * A load from any register reads RESULT: bits 4:0 X, 9:5 Y (as the 2D GPU's X0, Y0), 29:10 Z (eye.z bits 19:0, in
+ * units of 2^-14: exact whenever eye.z is not NEAR, |eye| < 2^20), bit 30 OFF, bit 31 BUSY. While BUSY the other bits
+ * read 0. A transform takes `cycles` clock cycles after the store's. (One word, read from flip-flops alone: a read
+ * through an address multiplexer would be a path from the CPU's address back to its load data within a cycle.)
+ */
+export const RV32I_XFORM3D = {
+  slot: 2,
+  label: 'XFORM 3D',
+  regs: { ROW0: 0x0, ROW1: 0x4, ROW2: 0x8, T: 0xc, VERTEX: 0x10, RESULT: 0x0 },
+  /** Bits of a field and where the three fields start */
+  field: 10,
+  fields: [0, 10, 20],
+  /** Fraction bits: the matrix (2.8) and the translation and vertex (4.6) */
+  matrixFrac: 8,
+  vertexFrac: 6,
+  focal: 32,
+  /** The nearest eye.z on the screen, in units of 2^-14 (0.25) */
+  near: 4096,
+  bits: { x: 0, y: 5, z: 10, off: 30, busy: 31 },
+  /** Bits of Z in RESULT */
+  zBits: 20,
+  cycles: 103,
+} as const;
 /** Labels the tests, the program load (C-4b) and the debugger (C-5) find the template's parts by */
 export const RV32I_LABELS = { rom: 'IMEM', ram: 'DMEM', pcu: 'PCU', regs: 'REGS', halt: 'HALTED', out: 'OUT', exit: 'EXIT', tty: 'TTY', cycles: 'CYCLES', reset: 'RESET' } as const;
 

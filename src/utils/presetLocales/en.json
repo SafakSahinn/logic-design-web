@@ -716,6 +716,11 @@
       "description": "The RV32I Game Console with all eight unit chips of its processor built from logic gates and D flip-flops only, the same as the gate-level processor preset: screen, joystick, buttons and buzzer as on the console. It opens with Snake in its ROM and its clock running at its own 2 kHz, so the game starts on its own (8 steps a second; the clock's own toolbar changes the rate); steer with the buttons or the joystick, and after GAME OVER press A for a new game. Other games load from the C / C++ program window as on the console. Thousands of gates switch each clock cycle, so it runs several times slower than the RTL console; Snake still plays well.",
       "labels": {}
     },
+    "rv32i_gate_gpu2d": {
+      "name": "RV32I Game Console + 2D GPU at Gate Level",
+      "description": "The gate-level RV32I Game Console with a 2D GPU of logic gates on its expansion bus (slot 1, 0xF000_1200): 2,627 gates and 489 D flip-flops that fill rectangles, draw lines, draw 8 x 8 sprites and fill triangles on the console's own screen, one pixel a clock cycle, while the processor goes on with its program. A store to the slot queues a command word (two corners, a colour, rectangle or line; a sprite and its place; a row of a sprite; a triangle takes two words) in a queue of four; a load reads BUSY and FULL (gpu2d.h). The GPU keeps four sprites of one bit a pixel in its own flip-flops. The screen takes the CPU's pixel in a cycle the CPU writes it and the GPU's in the others (the GPU waits that cycle). Its sheets open down to the gates: the queue, the drawer, the Bresenham line error, the sprite memory, the triangle's edge functions. Slot 2 (0xF000_1400) holds a 3D vertex transform of 717 gates and 240 D flip-flops: it rotates, moves and projects a vertex onto the screen in 103 clock cycles on one shared adder (a shift-add multiplier and a restoring divider), and the program sends the points on to the GPU (xform3d.h). It opens with the sample \"2D GPU\" in its ROM and its clock at its own 2 kHz: a starburst of lines, then a spinning square of two triangles, a sweeping radar line, a flapping invader and a bouncing box.",
+      "labels": {}
+    },
     "rv32i_gate_priv": {
       "name": "RV32I + CSR / Interrupts at Gate Level (v4 preview)",
       "description": "The privileged RV32I processor (RV32I + CSR / Interrupts: machine-mode CSRs, traps, interrupts, the machine timer and the IRQ switch) with all twelve of its unit chips built from logic gates and D flip-flops only: the seven it shares with the plain template (decoder, immediate generator, register file, ALU, branch unit, load / store unit, bus decoder), as in the gate-level processor preset, and its own five: the privileged decoder, the trap control, the CSR file, the program counter with traps and the machine timer. The same top level, pins and programs as RV32I + CSR / Interrupts; its word multiplexers are gate library ICs too. Open any unit and go down level by level, e.g. CSR -> CSR address decoder -> group decoder -> gates, TIMER -> 64-bit counter -> 32-bit counter -> incrementer -> half adders. Its clock runs at its own 2 kHz and it runs the demo: 16 timer interrupts count on the display and print a star each on the TTY, then an ECALL ends the program.",
@@ -1206,6 +1211,241 @@
     "sub_rv32i_afault_gate_v1": {
       "name": "RV32I Store Access Fault (gates)",
       "description": "Gate-level store access fault, the same pins as the RTL one: a store to the ROM (SFAULT) while TRAP takes no exception and does not halt (AND with NOT EXC, NOT HALT) is the fault; a NOR of the 32 bits of mtvec says there is no handler. OR gates add it to EXC (with a handler), KILL, HALT and HOLD (without one); the cause word is ECAUSE with bits 2:0 set (OR) and the others cleared (AND NOT) while it faults: cause 7. FAULT shows the fault.",
+      "labels": {}
+    },
+    "sub_gate_reg5_v2": {
+      "name": "5-bit Register",
+      "description": "5-bit register: 5 D flip-flops that take D on the rising edge of CLK while EN = 1 and keep their bit otherwise; RST = 1 clears them.",
+      "labels": {}
+    },
+    "sub_gate_reg28_v2": {
+      "name": "28-bit Register",
+      "description": "28-bit register: 28 D flip-flops that take D on the rising edge of CLK while EN = 1 and keep their bit otherwise; RST = 1 clears them.",
+      "labels": {}
+    },
+    "sub_gate_mux2x5_v2": {
+      "name": "5-bit 2:1 Multiplexer",
+      "description": "5-bit 2:1 multiplexer: Y = D1 when S = 1, else D0; 5 bit cells sharing one inverter on S.",
+      "labels": {}
+    },
+    "sub_gate_mux4x28_v2": {
+      "name": "28-bit 4:1 Multiplexer",
+      "description": "28-bit 4:1 multiplexer: Y = D0, D1, D2 or D3 as S = 0, 1, 2, 3; 28 4:1 bit cells sharing one inverter on each select bit.",
+      "labels": {}
+    },
+    "sub_gate_sub5_v2": {
+      "name": "5-bit Subtractor",
+      "description": "5-bit subtractor: S = A + (not B) + CI, five inverters and five full adders; with CI = 1 that is A - B (two's complement), and the carry out CO is 1 when A >= B (unsigned).",
+      "labels": {}
+    },
+    "sub_gate_gpu_axis_v2": {
+      "name": "GPU Axis",
+      "description": "One axis of a GPU command: two 5-bit subtractors give P1 - P0 and P0 - P1, the first one's carry out says P1 >= P0 (NEG = P1 < P0 is its inverse); multiplexers pick the difference that is not negative (D = |P1 - P0|), MIN and MAX.",
+      "labels": {}
+    },
+    "sub_gate_gpu_step5_v2": {
+      "name": "GPU Step",
+      "description": "One step of a coordinate: Y = A + 1, or A - 1 when NEG = 1 (adding 11111, which is -1 in five bits); five full adders whose B is 1 in bit 0 and NEG in bits 1 to 4. ONE and ZERO are the constants it adds.",
+      "labels": {}
+    },
+    "sub_gate_eq5_v2": {
+      "name": "5-bit Equality Comparator",
+      "description": "EQ = 1 when the 5-bit words A and B are equal: an XOR per bit gives the differing bits, a NOR of the five is 1 when none differs.",
+      "labels": {}
+    },
+    "sub_gate_gpu_err_v2": {
+      "name": "GPU Line Error",
+      "description": "The Bresenham step of a line: with e2 = 2 ERR (ERR is 8 bits, signed; doubling is a shift), C1 = e2 + DY >= 0 (X moves) and C2 = DX - e2 >= 0 (Y moves) come from the sign bits of two 8-bit additions, and NEXT = ERR - DY (when C1) + DX (when C2) from two more. LOAD = 1 takes ERR as 0 and sets C1 and C2: NEXT is then the first error DX - DY.",
+      "labels": {}
+    },
+    "sub_gate_gpu_draw_v2": {
+      "name": "GPU Drawer",
+      "description": "The next pixel of a GPU command. A rectangle walks X from MIN to MAX on each row and the rows from MIN to MAX (X steps up, Y steps when X reaches its end); a line follows Bresenham: X steps toward X1 when C1, Y toward Y1 when C2 (GPU-ERR). DONE is 1 at the last pixel (X and Y at their ends). LOAD = 1 gives the first pixel instead: (X0, Y0) for a line, (MIN, MIN) for a rectangle.",
+      "labels": {}
+    },
+    "sub_gate_ptr3_v2": {
+      "name": "3-bit Pointer",
+      "description": "A 3-bit counter of three D flip-flops: on the rising edge of CLK while EN = 1 it counts one up (bit 0 flips, bit 1 flips when bit 0 is 1, bit 2 when bits 1 and 0 are 1), wrapping from 7 to 0; RST clears it.",
+      "labels": {}
+    },
+    "sub_gate_gpu_queue28_v2": {
+      "name": "GPU Command Queue",
+      "description": "The GPU's queue of four 28-bit command words: a store (PUSH) writes D into the entry the write pointer names and moves the pointer on, unless the queue is FULL; POP moves the read pointer on. HEAD is the entry the read pointer names (a 4:1 multiplexer). The pointers count to 8: EMPTY when they are equal, FULL when they differ in bit 2 only (four words apart).",
+      "labels": {}
+    },
+    "sub_gate_gpu_end_v2": {
+      "name": "GPU Sprite End",
+      "description": "The last column or row of a sprite: Y = A + 7, or 31 when that is past the screen. Five full adders add 00111 (ONE in bits 0 to 2, ZERO in bits 3 and 4); a carry out of bit 4 means the sum passed 31, and an OR of it into every bit gives 31.",
+      "labels": {}
+    },
+    "sub_gate_gpu_sprcmd_v2": {
+      "name": "GPU Sprite Command",
+      "description": "The command word the drawer walks (25 bits): with SPRITE = 0 the head command as it is; with SPRITE = 1 the rectangle the sprite covers, X1 = min(X0 + 7, 31) and Y1 = min(Y0 + 7, 31) (GPU-END), and LINE = 0. The bits of X1 that name the sprite are not the drawer's then.",
+      "labels": {}
+    },
+    "sub_gate_sub3_v2": {
+      "name": "3-bit Subtractor",
+      "description": "D = A - B over three bits, wrapping: three inverters and three full adders add A, not B and a carry in of 1 (ONE); the carry out is dropped.",
+      "labels": {}
+    },
+    "sub_gate_mux4x8_v2": {
+      "name": "8-bit 4:1 Multiplexer",
+      "description": "8-bit 4:1 multiplexer: Y = D0, D1, D2 or D3 as S = 0, 1, 2, 3; 8 4:1 bit cells sharing one inverter on each select bit.",
+      "labels": {}
+    },
+    "sub_gate_mux2x8_v2": {
+      "name": "8-bit 2:1 Multiplexer",
+      "description": "8-bit 2:1 multiplexer: Y = D1 when S = 1, else D0; 8 bit cells sharing one inverter on S.",
+      "labels": {}
+    },
+    "sub_gate_gpu_spr8_v2": {
+      "name": "GPU Sprite",
+      "description": "One 8 x 8 sprite of the GPU: eight 8-bit rows (REG8, 64 D flip-flops). On the rising edge of CLK while WE = 1 the row WROW takes D (an AND per row decodes WROW); Q is the row RROW, through two 4:1 multiplexers of rows and a 2:1 one. RST clears the sprite.",
+      "labels": {}
+    },
+    "sub_gate_gpu_sprites_v2": {
+      "name": "GPU Sprite Memory",
+      "description": "The GPU's four 8 x 8 sprites (GPU-SPR8, 256 D flip-flops). A ROW command (WE = 1 on its setup cycle) writes its bits 7:0 into row R (bits 10:8) of sprite N (bits 12:11): an AND per sprite decodes N. While a SPRITE command draws, the pixel (X, Y) is column X - X0 and row Y - Y0 of sprite N (bits 11:10; the low three bits are enough, SUB3); a 4:1 multiplexer picks the sprite's row and an AND-OR the bit, bit 7 for the leftmost column: MASK.",
+      "labels": {}
+    },
+    "sub_gate_reg20_v2": {
+      "name": "20-bit Register",
+      "description": "20-bit register: 20 D flip-flops that take D on the rising edge of CLK while EN = 1 and keep their bit otherwise; RST = 1 clears them.",
+      "labels": {}
+    },
+    "sub_gate_ge5_v2": {
+      "name": "5-bit Comparator",
+      "description": "GE = 1 when A >= B (5 bits, unsigned): the carry chain of A + (not B) + 1 without its sums. The carry into bit 0 is 1, so bit 0 carries when A0 = 1 or B0 = 0; each bit after carries when A = 1 and B = 0, or when a carry comes in and A = 1 or B = 0.",
+      "labels": {}
+    },
+    "sub_gate_gpu_minmax3_v2": {
+      "name": "GPU Min and Max of Three",
+      "description": "The least and the greatest of three 5-bit coordinates (a triangle's bounding box on one axis): GE5 compares A and B, multiplexers give their min m and max M, two more GE5 compare m and M with C: MIN = C when m >= C, else m; MAX = M when M >= C, else C.",
+      "labels": {}
+    },
+    "sub_gate_gpu_phase_v2": {
+      "name": "GPU Triangle Phase",
+      "description": "The five setup cycles of a triangle: four D flip-flops P1 to P4 in a row, one-hot. Phase 0 is none of them (FIRST, a NOR of the four), and on the rising edge of CLK while EN = 1 the 1 moves on: P1 takes FIRST, P2 takes P1 and so on; after P4 (LAST) all are 0 again. PH is the phase one-hot, bit 0 FIRST. RST clears them.",
+      "labels": {}
+    },
+    "sub_gate_ao5_v2": {
+      "name": "AND-OR Select Cell (5)",
+      "description": "One-hot select of one bit out of 5: Y = S0·D0 + S1·D1 + ...; 5 AND gates and an OR of 5 inputs.",
+      "labels": {}
+    },
+    "sub_gate_gpu_bsel_v2": {
+      "name": "GPU Phase Bit Select",
+      "description": "The bit of each coordinate a setup phase works on, the highest first: in phase k (PH one-hot) K bit i is bit 4 - k of coordinate i (X0, X1, X2, XMIN, Y0, Y1, Y2, YMIN). An AND-OR cell of five a coordinate.",
+      "labels": {}
+    },
+    "sub_gate_gpu_evec_v2": {
+      "name": "GPU Edge Vector",
+      "description": "The vector of a triangle edge from corner P to corner Q: two 5-bit subtractors give QX - PX and QY - PY; the sign bit is the inverse of the carry out (1 when Q < P), so DX and DY are 6 bits, signed. OWNS = 1 when the edge owns the pixel centres on it (the top-left rule): it goes up (DY < 0), or it is level (DY = 0, a NOR of the bits) and goes right (DX > 0: no sign, not 0).",
+      "labels": {}
+    },
+    "sub_gate_gpu_term_v2": {
+      "name": "GPU Edge Term",
+      "description": "An addend of an edge function: C times the 6-bit signed D, for C = 1, -1 or 0. M = 1 when C is not 0, N = 1 when C = -1. Y = (D xor N) AND M on each bit, its sign bit copied up to 12 bits, and CI = M AND N: with the carry in, -D = (not D) + 1.",
+      "labels": {}
+    },
+    "sub_gate_gpu_esel_v2": {
+      "name": "GPU Edge Select",
+      "description": "The first addend of an edge's step, 12 bits: E when SE = 1 (the next pixel of the row), EROW when SR = 1 (the first pixel of the next row), 2 EROW when S2 = 1 (a setup cycle: a shift by one bit, ZERO coming in), 0 when none is 1. An AND-OR cell a bit.",
+      "labels": {}
+    },
+    "sub_gate_add12_v2": {
+      "name": "12-bit Adder",
+      "description": "12-bit ripple-carry adder: twelve full adders, the carry of each into the next; CI is the carry into bit 0 (the carry out of bit 11 is dropped).",
+      "labels": {}
+    },
+    "sub_gate_reg12_v2": {
+      "name": "12-bit Register",
+      "description": "12-bit register: 12 D flip-flops that take D on the rising edge of CLK while EN = 1 and keep their bit otherwise; RST = 1 clears them.",
+      "labels": {}
+    },
+    "sub_gate_gpu_edge_v2": {
+      "name": "GPU Triangle Edge",
+      "description": "One edge of a triangle, from corner P to corner Q, as its edge function E = DX (y - PY) - DY (x - PX) at the pixel drawn, 12 bits, signed, in two registers: E and EROW (E at the first pixel of the row). Two adders add to the first addend (GPU-ESEL) a term of DY and a term of DX (GPU-TERM). A setup cycle (H = 1) shifts: E and EROW take 2 EROW + (PXK - XMINK) DY + (YMINK - PYK) DX, the coordinates' bits of this phase, so five cycles give E at the box's corner. While drawing, an X step (SE) takes E - DY and a row step (SR) EROW + DX into both. T = 1 when E > 0, or E = 0 and the edge owns its pixels (OWNS, the top-left rule).",
+      "labels": {}
+    },
+    "sub_gate_mux2x20_v2": {
+      "name": "20-bit 2:1 Multiplexer",
+      "description": "20-bit 2:1 multiplexer: Y = D1 when S = 1, else D0; 20 bit cells sharing one inverter on S.",
+      "labels": {}
+    },
+    "sub_gate_gpu_tri_v2": {
+      "name": "GPU Triangle Unit",
+      "description": "The GPU's filled triangles, two command words each (TRI, bit 27). The first word (bit 24 = 0) writes corners 0 and 1 (bits 19:0) into VERT on its setup cycle. The second (bit 24 = 1) brings corner 2 (bits 9:0) and the colour; its five setup cycles (GPU-PHASE, HOLD = 1 in the first four) set up its three edges (GPU-EDGE) by shift and add, and the fifth is its drawing's setup. The drawer walks the bounding box (GPU-MINMAX3: CMD replaces CMDIN's corners with it); each X step and row step steps the edges too, and INSIDE = 1 when the pixel is on the side of all three edges or of none (the other winding).",
+      "labels": {}
+    },
+    "sub_rv32i_gpu2d_gate_v3": {
+      "name": "2D GPU (gates)",
+      "description": "A 2D GPU of gates for a 32 x 32 screen: a store to its slot queues a command word in a queue of four: a filled rectangle or a Bresenham line (X0, Y0, X1, Y1, colour, LINE), one of four 8 x 8 sprites at (X0, Y0) (SPRITE: only its 1 bits are drawn), a row of a sprite (ROW) or one of the two words of a filled triangle (TRI). It draws one pixel a clock cycle (PWE, PX, PY, PC) after a setup cycle per command (five for a triangle). A load reads the status: bit 0 BUSY, bit 1 FULL. STALL = 1 (the CPU writes the screen this cycle) holds the drawing.",
+      "labels": {}
+    },
+    "sub_gate_reg24_v2": {
+      "name": "24-bit Register",
+      "description": "24-bit register: 24 D flip-flops that take D on the rising edge of CLK while EN = 1 and keep their bit otherwise; RST = 1 clears them.",
+      "labels": {}
+    },
+    "sub_gate_xf_ring_v2": {
+      "name": "Transform Bit Ring",
+      "description": "Ten D flip-flops B9 ... B0 holding one 1 (one-hot): the vertex bit the multiply takes, or the step of the divide. On the rising edge of CLK, LOAD = 1 makes it B9; else STEP = 1 moves the 1 one place down, from B0 back to B9. RST clears it.",
+      "labels": {}
+    },
+    "sub_gate_xf_seq_v2": {
+      "name": "Transform Sequencer",
+      "description": "The transform's sequencer: flip-flops BUSY, the phase (MUL, T, DIV), the row (Z, Y, X: computed in that order) and a column ring C0 C1 C2, and the bit ring (XF-RING). START begins a transform (MUL, row Z, C0, B9, BUSY). In MUL the column ring turns every cycle and the bit ring every third; after B0 C2 comes one T cycle; then row Z goes on to row Y's MUL, rows Y and X to five DIV cycles (B9 to B5). The end of row X's divide clears BUSY: 103 cycles. Everything holds while BUSY = 0.",
+      "labels": {}
+    },
+    "sub_gate_xf_vbit_v2": {
+      "name": "Transform Vertex Bit",
+      "description": "The vertex bits the multiply takes this cycle: for each field X, Y, Z of the vertex word V (bits 9:0, 19:10, 29:20), the AND of its bit k with B_k (B is one-hot) for k = 0 ... 9, OR-ed: VB bit c is field c's bit under the ring.",
+      "labels": {}
+    },
+    "sub_gate_xf_dec_v2": {
+      "name": "Transform Control",
+      "description": "The datapath's controls from the sequencer's state. SELM (9 bits, bit 3r + c) picks matrix entry (r, c) in MUL on row r and column c when the vertex bit VB_c is 1; SELT (3 bits) picks field r of T in the T cycle. CLR = MUL B9 C0 (a row's first cycle takes ACC as 0), DBL = MUL C0 or DIV (ACC doubled), INV = DIV or (MUL B9 and the bit is 1: the sign bit weighs -2^9, so its entry is subtracted), FIRST = DIV B9, EZW = T and row Z (EZ takes the sum).",
+      "labels": {}
+    },
+    "sub_gate_xf_sel3_v2": {
+      "name": "Transform Field Select",
+      "description": "One of the three 10-bit fields of a register word W (bits 9:0, 19:10, 29:20): Y = field k where S_k = 1, or 0 when no S is 1 (one-hot selects: an AND per bit and select, an OR of three per bit).",
+      "labels": {}
+    },
+    "sub_gate_xf_mix8_v2": {
+      "name": "Transform Operand Byte",
+      "description": "Eight bits of the adder's B operand: Y = (A or B or (D and E)) xor INV. A and B are a matrix entry and a translation (at most one of them not 0), D the divisor taken when E = 1; INV = 1 inverts the byte for a subtraction.",
+      "labels": {}
+    },
+    "sub_gate_xf_bop_v2": {
+      "name": "Transform B Operand",
+      "description": "The adder's B operand of 24 bits. The matrix entry M = MR0 or MR1 or MR2 (the field each row's XF-SEL3 picked, at most one not 0), signed 2.8, is sign-extended; the translation T, signed 4.6, is moved up eight bits (to the product's units of 2^-14) and sign-extended; the divisor D comes in when E = 1. Three XF-MIX8 OR them byte by byte and invert them when INV = 1. ZERO is the 0 under T.",
+      "labels": {}
+    },
+    "sub_gate_xf_aop8_v2": {
+      "name": "Transform A Operand Byte",
+      "description": "Eight bits of the adder's A operand. X = (ACC and not CLR) xor FLIP: CLR takes ACC as 0 (a row's first cycle), FLIP inverts it (a negative dividend's one's complement). Y = X, or with DBL = 1 doubled: every bit moves up one place and bit 0 takes LOW, the bit below this byte (X's bit 7 of the byte below, TOP, or the sign shifted in). Eight 2:1 multiplexer cells.",
+      "labels": {}
+    },
+    "sub_gate_xf_alu_v2": {
+      "name": "Transform Adder",
+      "description": "The transform's one adder: SUM = A + B + CI over 24 bits (three ADD8 slices, the carry rippling), CO the carry out; with B inverted and CI = 1 that is A - D, and CO = 1 when A >= D. ACCN, ACC's next value, is SUM, or A in a DIV step whose subtraction did not go (DIV and not CO): a restoring divider. NEAR = 1 when SUM is below 4096 (0.25 in units of 2^-14), negative included: the sign bit OR the NOR of bits 22 to 12.",
+      "labels": {}
+    },
+    "sub_gate_xf_out_v2": {
+      "name": "Transform Result",
+      "description": "The transform's result: RES, ten D flip-flops that shift in a quotient bit in every DIV step, the most significant first (row Y first, so Y ends in bits 9:5 and X in 4:0); S, the dividend's sign (ACCS, kept on the first step); OFF. With s = ACCS on the first step and S after it, and k = s xor ISY, the first step shifts in not k (bit 4: 16 + q) and the others CO xor k: X = 16 + floor(32 x / z), Y = 15 - floor(32 y / z). SIN = s in DIV (the bit a doubling shifts in), FLIP = s on the first step (the one's complement of a negative dividend). OFF: cleared by START, set when the first step's CO is 1 (off the screen) or EZ is written while NEAR. EN: START or BUSY (OFF's enable).",
+      "labels": {}
+    },
+    "sub_rv32i_xform3d_gate_v1": {
+      "name": "3D Transform (gates)",
+      "description": "A 3D vertex transform of gates for a 32 x 32 screen: stores to its slot write the rotation matrix (ROW0, ROW1, ROW2: three signed 2.8 entries each), the translation T and the vertex (signed 4.6); the VERTEX store starts it. It computes eye = M v + T on one 24-bit adder (a shift-add multiply, Horner over the vertex bits) and the perspective divide on the same adder (restoring): X = 16 + floor(32 x / z), Y = 15 - floor(32 y / z), OFF when z < 0.25 or the point is off the screen; 103 clock cycles. A load reads RESULT: X in bits 4:0, Y in 9:5, eye z in 29:10, OFF bit 30, BUSY bit 31 (only BUSY while it is 1).",
+      "labels": {}
+    },
+    "sub_gate_xf_read_v2": {
+      "name": "Transform Read Word",
+      "description": "The word a load from the transform reads (RESULT): BUSY in bit 31; while BUSY = 0, OFF in bit 30, EZ's bits 19:0 (the eye's z, exact whenever it is not too near) in bits 29:10 and RES (X in 4:0, Y in 9:5) in 9:0, each through an AND with not BUSY, so they read 0 while the transform runs. Only flip-flops drive it: a read multiplexer on the address would be a path from the CPU's address back to its load data within a cycle.",
       "labels": {}
     }
   }
