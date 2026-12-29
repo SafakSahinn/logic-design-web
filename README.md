@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SafakSahinn/logic-design-studio/releases"><img src="https://img.shields.io/badge/version-4.0.0-2563EB" alt="Version 4.0.0"></a>
+  <a href="https://github.com/SafakSahinn/logic-design-studio/releases"><img src="https://img.shields.io/badge/version-5.0.0-2563EB" alt="Version 5.0.0"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-1E40AF" alt="License: GPL-3.0-or-later"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Web-60A5FA" alt="Platform: Windows x64 and Web"></a>
   <a href="https://safaksahinn.github.io/logic-design-web/"><img src="https://img.shields.io/badge/web-live-2563EB" alt="Web version: live"></a>
@@ -19,6 +19,7 @@
 
 * **Table of contents**
   * [Features](#features)
+    * [The processor down to gates, and a 2D GPU](#the-processor-down-to-gates-and-a-2d-gpu)
   * [Screenshots](#screenshots)
   * [Requirements](#requirements)
   * **[Download](#download)**
@@ -50,6 +51,10 @@ Project highlights:
   * *Fast*: combinational logic settles at once for the quickest runs.
 
   Oscillating circuits are detected and stopped.
+* **Compiled gate island (experimental, new in 5.0):** in the *Fast* mode a large gate-level circuit's gates and
+  D flip-flops can run as one compiled block. In the browser it runs on its JavaScript backend; the desktop app
+  also builds it to WebAssembly with its bundled clang
+  ([more below](#the-processor-down-to-gates-and-a-2d-gpu)). Turn it on in *Settings → Preferences → Performance*.
 * **Large part library (193 parts):**
   * inputs: switches, buttons, clock, DIP switch, keypad, keyboard, joystick, real-time clock;
   * gates, PLA, tri-state buffers, transistors and transmission gates;
@@ -69,6 +74,8 @@ Project highlights:
 * **HDL:**
   * generate Verilog or VHDL and a matching testbench from any circuit;
   * describe parts in VHDL, Verilog, BLIF or Tcl.
+* **A processor built from gates:** a single-cycle RV32I processor built from logic gates and D flip-flops only,
+  programmed in C / C++ in the browser, with a game console and a **2D GPU made of gates** (new in 5.0).
 * **System-on-chip parts:**
   * RV32IM and Nios II processors with a built-in assembler and ELF loading;
   * bus, memory, DMA, PIO, VGA and JTAG UART peripherals.
@@ -79,6 +86,37 @@ Project highlights:
   * in the web version, Yosys and nextpnr-ecp5 run in the browser (WebAssembly).
 * **Tools:** number base converter, memory hex editor, Telnet terminal.
 * **Interface in English and Turkish.**
+
+### The processor down to gates, and a 2D GPU
+
+The gate-level presets (category *v3 (gate level, preview)*) rebuild the RV32I template's eight unit chips from
+1-bit gates, D flip-flops and splitters only: *RV32I Processor at Gate Level*, *RV32I Game Console at Gate Level*
+and the privileged variants with CSRs and interrupts. Open any unit and go down level by level to the gates. The
+C / C++ program window and its samples work with them as with the template.
+
+**Speed.** Version 5.0 adds the **compiled gate island** (*Settings → Preferences → Performance → Compiled gate
+island*, experimental, off by default). In the *Fast* mode it runs the circuit's flat gates and D flip-flops as one
+compiled block; the results are the same at the end of every clock tick. In this web edition the island runs on its
+JavaScript backend. The desktop app builds it to WebAssembly in the background with its bundled clang; measured
+there on the gate-level game console running Snake: 9.3 kHz headless with the plain kernel (4.0.0), 26.8 kHz
+headless with the island on WebAssembly, 24.8 kHz in the desktop app. Set the console's clock to *Global* to run it
+past its own 2 kHz.
+
+**A 2D GPU made of gates.** The *RV32I Game Console + 2D GPU at Gate Level* preset (`rv32i_gate_gpu2d`) puts a
+graphics chip on slot 1 of the console's [expansion bus](docs/expansion-bus.md). The chip, `GPU2D`, is 2,627 gates
+and 489 D flip-flops. It fills rectangles, draws Bresenham lines, draws 8 × 8 one-bit sprites and fills triangles on
+the 32 × 32 screen by itself, one pixel a clock cycle, while the CPU runs on. One store sends a shape (a triangle
+takes two), so clearing the screen costs the CPU one store instead of 1,024. `#include "gpu2d.h"` gives `gpu_rect`,
+`gpu_line`, `gpu_fill`, `gpu_sprite_load`, `gpu_sprite`, `gpu_triangle` and `gpu_wait`; the program window's
+*2D GPU* sample uses them. How to program it and how it is built, block by block: [docs/gpu2d.md](docs/gpu2d.md).
+
+**A 3D transform chip made of gates.** `XFORM3D` sits on slot 2 of the same console. The CPU sends it a rotation
+matrix; the chip rotates and projects the points with a sequential shift-and-add multiplier and a sequential divider,
+and the 2D GPU fills the triangles. The chip is 717 gates and 240 D flip-flops. One vertex takes 103 clock cycles:
+eye = M v + T on one shared adder, then the perspective divide onto the 32 × 32 screen, with an OFF flag for points
+too near or off the screen. `#include "xform3d.h"` gives `xform_rotate` (the matrix from three angles, a sine table
+in C), `xform_translate`, `xform_vertex` and `xform_depth`; the program window's *Gate Cube* sample spins a cube
+with both chips. How to program it and how it is built: [docs/xform3d.md](docs/xform3d.md).
 
 ---
 
@@ -132,8 +170,8 @@ install; this repository is the source of that site.
 
 The desktop edition has its own repository,
 [logic-design-studio](https://github.com/SafakSahinn/logic-design-studio). Download
-`Logic.Design.Studio-Kurulum-4.0.0.exe` from its
-[Releases](https://github.com/SafakSahinn/logic-design-studio/releases) page and run the installer. The installer also ships a trimmed LLVM toolchain (clang + ld.lld, about 192 MB) for the C / C++ program window, so no separate compiler is needed.
+`Logic.Design.Studio-Kurulum-5.0.0.exe` from its
+[Releases](https://github.com/SafakSahinn/logic-design-studio/releases) page and run the installer. The installer also ships a trimmed LLVM toolchain (clang + ld.lld, about 192 MB) for the C / C++ program window and the compiled gate island's WebAssembly build, so no separate compiler is needed.
 
 ---
 
@@ -159,6 +197,9 @@ npm run deploy          # build and publish dist/ to GitHub Pages
 ```bash
 npm run test:engine     # simulation engine regression tests
 npm run test:fast-diff  # compares the fast mode against the reference engine
+npm run test:v5-gpu2d   # the gate-level 2D GPU against its clock-by-clock model
+npm run test:v5-xform3d # the gate-level 3D transform against its clock-by-clock model
+npm run test:preset-layout  # no two parts or labels of an example circuit overlap
 npm run bench           # simulation speed benchmark
 npm run lint
 ```
@@ -173,6 +214,9 @@ npm run lint
 | `src/netlist` | Netlist engine for HDL and BLIF parts |
 | `src/hdl` | Verilog / VHDL generation and parsing |
 | `src/soc` | Processors, assemblers, ELF loader and peripherals |
+| `src/kernel` | Compiled fast-mode simulation kernel; `src/kernel/island`: the compiled gate island |
+| `src/presets/rv32i` | The RV32I template, game console, gate-level processor and GPU, generated in code |
+| `toolchain/rv32i` | `crt0`, linker script, `lds.h`, `gpu2d.h`, `xform3d.h` and runtime for the template |
 | `src/fpga` | Boards, pin mapping, design-rule check, build flows |
 | `src/tools` | External and WebAssembly tool runners |
 | `src/i18n` | Translations (English, Turkish) |
