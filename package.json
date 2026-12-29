@@ -32,7 +32,10 @@
     "test:clock-custom-unit": "node tests/clock-custom/unit.mjs",
     "test:move-nets": "node tests/move-nets/run.mjs",
     "test:ic-contents": "node tests/ic-contents/unit.mjs",
-    "test:keyboard-rebase": "node tests/keyboard-rebase/run.mjs"
+    "test:keyboard-rebase": "node tests/keyboard-rebase/run.mjs",
+    "test:preset-layout": "node tests/preset-layout/run.mjs",
+    "test:v5-gpu2d": "node tests/v5-gpu2d/run.mjs",
+    "test:v5-xform3d": "node tests/v5-xform3d/run.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
