@@ -53,7 +53,7 @@
   "optimization": "-O2",\r
   "linkerScript": "lds-rv32i.ld",\r
   "runtime": ["crt0.S", "lds-rt.c"],\r
-  "headers": ["lds.h", "string.h", "g3d.h", "uart.h", "vga_text.h", "tilesprite.h", "lds_task.h", "lds_preempt.h", "lds_gpio.h", "new", "initializer_list", "utility"]\r
+  "headers": ["lds.h", "string.h", "g3d.h", "uart.h", "vga_text.h", "tilesprite.h", "gpu2d.h", "xform3d.h", "lds_task.h", "lds_preempt.h", "lds_gpio.h", "new", "initializer_list", "utility"]\r
 }\r
 `,t=`/* SPDX-License-Identifier: MIT\r
  * Start-up code for profile V (build target \`v\`, with lds-v.ld; M-mode, the OS machine's profile V without the Linux mode): sets the stack and mtvec, clears .bss, calls main(), and ends at the\r
@@ -18477,7 +18477,7 @@ void lds_freertos_assert(const char *file, int line);\r
   } while (0)\r
 \r
 #endif\r
-`,T=`/* SPDX-License-Identifier: MIT\r
+`,ee=`/* SPDX-License-Identifier: MIT\r
  * lds_freertos.c: what FreeRTOS-Kernel's RISC-V port needs from Logic Design Studio's RV32I template, built into\r
  * every program of the targets t-freertos and t-m-freertos (toolchain/rv32i/build.json):\r
  *   - the trap entry: crt0.S writes lds_trap_handler to mtvec, and here it jumps to the port's\r
@@ -18575,7 +18575,7 @@ void freertos_risc_v_application_exception_handler(unsigned int cause) {\r
   lds_freertos_stop_(cause == LDS_CAUSE_ILLEGAL_INSTRUCTION ? "illegal instruction" : cause == LDS_CAUSE_BREAKPOINT ? "breakpoint (ebreak)" : "exception", 0,\r
                      LDS_FREERTOS_EXIT_EXCEPTION + (int)(cause & 0xffffu));\r
 }\r
-`,ee=`/* SPDX-License-Identifier: MIT\r
+`,te=`/* SPDX-License-Identifier: MIT\r
  * stdlib.h for the FreeRTOS targets: the kernel's files include <stdlib.h> only for NULL and size_t. There is no C\r
  * library (no malloc: use pvPortMalloc / vPortFree, the FreeRTOS heap); exit() is crt0's. */\r
 #ifndef LDS_FREERTOS_STDLIB_H\r
@@ -18594,7 +18594,7 @@ __attribute__((noreturn)) void exit(int code);\r
 #endif\r
 \r
 #endif\r
-`,te=`/*\r
+`,ne=`/*\r
  * FreeRTOS Kernel V11.1.0\r
  * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\r
  *\r
@@ -18840,7 +18840,7 @@ UBaseType_t uxListRemove( ListItem_t * const pxItemToRemove )\r
     return pxList->uxNumberOfItems;\r
 }\r
 /*-----------------------------------------------------------*/\r
-`,ne=`/*\r
+`,re=`/*\r
  * FreeRTOS Kernel V11.1.0\r
  * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\r
  *\r
@@ -18909,7 +18909,7 @@ UBaseType_t uxListRemove( ListItem_t * const pxItemToRemove )\r
    .endm\r
 \r
 #endif /* __FREERTOS_RISC_V_EXTENSIONS_H__ */\r
-`,re=`/*\r
+`,ie=`/*\r
  * FreeRTOS Kernel V11.1.0\r
  * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\r
  *\r
@@ -19117,7 +19117,7 @@ void vPortEndScheduler( void )\r
     }\r
 }\r
 /*-----------------------------------------------------------*/\r
-`,ie=`/*\r
+`,ae=`/*\r
  * FreeRTOS Kernel V11.1.0\r
  * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\r
  *\r
@@ -19501,7 +19501,7 @@ application_exception_handler:\r
 processed_source:\r
     portcontextRESTORE_CONTEXT\r
 /*-----------------------------------------------------------*/\r
-`,ae=`/*\r
+`,oe=`/*\r
  * FreeRTOS Kernel V11.1.0\r
  * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\r
  *\r
@@ -19693,7 +19693,7 @@ mret\r
 /*-----------------------------------------------------------*/\r
 \r
 #endif /* PORTCONTEXT_H */\r
-`,oe=`/*\r
+`,se=`/*\r
  * FreeRTOS Kernel V11.1.0\r
  * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\r
  *\r
@@ -19899,7 +19899,7 @@ extern size_t xCriticalNesting;\r
 /* *INDENT-ON* */\r
 \r
 #endif /* PORTMACRO_H */\r
-`,se=`/*\r
+`,ce=`/*\r
  * FreeRTOS Kernel V11.1.0\r
  * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\r
  *\r
@@ -20525,7 +20525,7 @@ void vPortHeapResetState( void )\r
     xNumberOfSuccessfulFrees = ( size_t ) 0U;\r
 }\r
 /*-----------------------------------------------------------*/\r
-`,ce=`/*\r
+`,le=`/*\r
  * FreeRTOS Kernel V11.1.0\r
  * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\r
  *\r
@@ -23889,7 +23889,7 @@ BaseType_t xQueueIsQueueFullFromISR( const QueueHandle_t xQueue )\r
     }\r
 \r
 #endif /* configUSE_QUEUE_SETS */\r
-`,le=`/*\r
+`,ue=`/*\r
  * FreeRTOS Kernel V11.1.0\r
  * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\r
  *\r
@@ -32585,7 +32585,7 @@ void vTaskResetState( void )\r
     #endif /* #if ( configGENERATE_RUN_TIME_STATS == 1 ) */\r
 }\r
 /*-----------------------------------------------------------*/\r
-`,ue=`/*\r
+`,de=`/*\r
  * FreeRTOS Kernel V11.1.0\r
  * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\r
  *\r
@@ -33925,7 +33925,7 @@ void vTaskResetState( void )\r
  * to include software timer functionality.  If you want to include software timer\r
  * functionality then ensure configUSE_TIMERS is set to 1 in FreeRTOSConfig.h. */\r
 #endif /* configUSE_TIMERS == 1 */\r
-`,de=`/* SPDX-License-Identifier: MIT\r
+`,fe=`/* SPDX-License-Identifier: MIT\r
  * g3d.h: the 3D graphics chip of the RV32I Game Console in Logic Design Studio.\r
  *\r
  * The chip sits on the write side of MMIO +0x0C (the cycle counter's register: a load there still reads cycles()).\r
@@ -34059,7 +34059,125 @@ static inline void g3d_present(void) { g3d_cmd(G3D_CMD_PRESENT, 0); }\r
 #endif\r
 \r
 #endif\r
-`,fe=`// SPDX-License-Identifier: MIT\r
+`,pe=`/* SPDX-License-Identifier: MIT\r
+ * gpu2d.h: the gate-level 2D GPU on the expansion bus (the "RV32I Game Console + 2D GPU at Gate Level" preset). It\r
+ * fills rectangles, draws lines, draws 8 x 8 sprites and fills triangles on the console's 32 x 32 screen by itself, one\r
+ * pixel a clock cycle, while the CPU goes on with its program: a 32 x 32 fill is one store for the CPU instead of 1,024.\r
+ *\r
+ * Slot GPU2D_SLOT (1 unless you define it before including this file), at EXP_CS(GPU2D_SLOT) = 0xF000_1200:\r
+ *   a store to any register of the slot queues one command word:\r
+ *     bits 4:0 X0, 9:5 Y0, 14:10 X1, 19:15 Y1, 23:20 colour (LDS_BLACK ... LDS_WHITE), 24 LINE\r
+ *     LINE = 0: fill the rectangle of corners (X0, Y0) and (X1, Y1), both included, in either order\r
+ *     LINE = 1: a line from (X0, Y0) to (X1, Y1), both ends included (Bresenham: one pixel a column or a row)\r
+ *     bit 25 SPRITE: draw sprite N (bits 11:10, 0 ... 3) with its top left corner at (X0, Y0) in the colour; the\r
+ *       sprite's 1 bits are drawn, its 0 bits leave the screen as it is (so drawing it again in the background colour\r
+ *       takes it away), and the part past the right or bottom edge is cut\r
+ *     bit 26 ROW: write row R (bits 10:8, 0 ... 7) of sprite N (bits 12:11) with bits 7:0, bit 7 the leftmost pixel\r
+ *     bit 27 TRI: one of the two words of a filled triangle, bit 24 telling them apart:\r
+ *       bit 24 = 0, the first: corners 0 and 1 in bits 4:0 X0, 9:5 Y0, 14:10 X1, 19:15 Y1 (the GPU keeps them)\r
+ *       bit 24 = 1, the second: corner 2 in bits 4:0 X2, 9:5 Y2, the colour in 23:20; it draws the triangle\r
+ *     TRI comes before ROW, ROW before SPRITE, SPRITE before LINE; the bits a kind does not name are not read\r
+ *   a load from the slot reads the status: bit 0 BUSY (a command is drawing or waiting), bit 1 FULL\r
+ * The GPU keeps four sprites of 8 x 8 pixels, one bit a pixel (all 0 after a reset). A ROW command goes through the\r
+ * queue like a drawing, so a sprite queued before it is drawn with its old row: change a sprite whenever you like.\r
+ * The queue holds four commands; a store while it is FULL is dropped, so every function here waits for room first.\r
+ * The GPU takes one setup cycle a command, then a pixel a cycle (a sprite: 64 cycles, fewer when cut; a ROW: just\r
+ * the setup cycle; a triangle: one setup cycle for its first word, five for its second, then a cycle a pixel of its\r
+ * bounding box, the pixels outside it not written). A triangle's pixels are those whose centres lie inside it (the\r
+ * corners are pixel centres); on its edges the top-left rule decides, so two triangles sharing an edge never both\r
+ * draw a pixel of it and leave no gap between them. Either winding draws; a triangle of zero area draws nothing, but\r
+ * three equal corners draw that one pixel. A pixel store of the CPU (draw_pixel, clear_screen) has the screen in its cycle and the GPU waits\r
+ * that cycle, so both can draw at any time. To draw over the GPU's picture with draw_pixel, gpu_wait() first: the GPU\r
+ * paints its commands in order, after the stores made before.\r
+ */\r
+#ifndef LDS_GPU2D_H\r
+#define LDS_GPU2D_H\r
+\r
+#include "lds.h"\r
+\r
+#ifndef GPU2D_SLOT\r
+#define GPU2D_SLOT 1\r
+#endif\r
+\r
+#define GPU2D_BASE (0xF0001000u + 0x200u * (unsigned int)(GPU2D_SLOT))\r
+#define GPU2D_REG (*(volatile unsigned int *)GPU2D_BASE)\r
+\r
+#define GPU2D_BUSY 0x01u\r
+#define GPU2D_FULL 0x02u\r
+#define GPU2D_LINE (1u << 24)\r
+#define GPU2D_SPRITE (1u << 25)\r
+#define GPU2D_ROW (1u << 26)\r
+#define GPU2D_TRI (1u << 27)\r
+#define GPU2D_TRI_SECOND (1u << 24)\r
+#define GPU2D_SPRITES 4u\r
+#define GPU2D_SPRITE_SIZE 8u\r
+\r
+#ifdef __cplusplus\r
+extern "C" {\r
+#endif\r
+\r
+/* The command word of a rectangle or (line != 0) a line */\r
+static inline unsigned int gpu_command(unsigned int x0, unsigned int y0, unsigned int x1, unsigned int y1, unsigned int colour, int line) {\r
+  return (x0 & 31u) | ((y0 & 31u) << 5) | ((x1 & 31u) << 10) | ((y1 & 31u) << 15) | ((colour & 15u) << 20) | (line ? GPU2D_LINE : 0u);\r
+}\r
+\r
+/* The status: GPU2D_BUSY, GPU2D_FULL */\r
+static inline unsigned int gpu_status(void) { return GPU2D_REG; }\r
+\r
+/* Queues a command word, waiting while the queue is full */\r
+static inline void gpu_send(unsigned int word) {\r
+  while (GPU2D_REG & GPU2D_FULL) {\r
+  }\r
+  GPU2D_REG = word;\r
+}\r
+\r
+/* Fills the rectangle of corners (x0, y0) and (x1, y1), both included */\r
+static inline void gpu_rect(unsigned int x0, unsigned int y0, unsigned int x1, unsigned int y1, unsigned int colour) {\r
+  gpu_send(gpu_command(x0, y0, x1, y1, colour, 0));\r
+}\r
+\r
+/* Draws the line from (x0, y0) to (x1, y1), both ends included */\r
+static inline void gpu_line(unsigned int x0, unsigned int y0, unsigned int x1, unsigned int y1, unsigned int colour) {\r
+  gpu_send(gpu_command(x0, y0, x1, y1, colour, 1));\r
+}\r
+\r
+/* Fills the whole screen with one colour (a rectangle of 1,024 pixels: the GPU takes about that many cycles) */\r
+static inline void gpu_fill(unsigned int colour) { gpu_rect(0, 0, LDS_SCREEN_W - 1, LDS_SCREEN_H - 1, colour); }\r
+\r
+/* Writes row \`row\` (0 ... 7) of sprite \`n\` (0 ... 3): bit 7 of \`bits\` is its leftmost pixel, a 1 bit is drawn */\r
+static inline void gpu_sprite_row(unsigned int n, unsigned int row, unsigned int bits) {\r
+  gpu_send(GPU2D_ROW | ((n & 3u) << 11) | ((row & 7u) << 8) | (bits & 0xffu));\r
+}\r
+\r
+/* Writes all eight rows of sprite \`n\`, the top row first (eight ROW commands) */\r
+static inline void gpu_sprite_load(unsigned int n, const unsigned char rows[8]) {\r
+  for (unsigned int r = 0; r < GPU2D_SPRITE_SIZE; r++) gpu_sprite_row(n, r, rows[r]);\r
+}\r
+\r
+/* Draws sprite \`n\` with its top left corner at (x, y) in \`colour\`: its 1 bits only, cut at the right and bottom edges */\r
+static inline void gpu_sprite(unsigned int n, unsigned int x, unsigned int y, unsigned int colour) {\r
+  gpu_send(GPU2D_SPRITE | ((n & 3u) << 10) | (x & 31u) | ((y & 31u) << 5) | ((colour & 15u) << 20));\r
+}\r
+\r
+/* Fills the triangle of corners (x0, y0), (x1, y1), (x2, y2) in \`colour\`, in either winding: two stores, the second\r
+   draws it (each through the queue, so a triangle keeps its place among the other commands) */\r
+static inline void gpu_triangle(unsigned int x0, unsigned int y0, unsigned int x1, unsigned int y1, unsigned int x2, unsigned int y2, unsigned int colour) {\r
+  gpu_send(GPU2D_TRI | (x0 & 31u) | ((y0 & 31u) << 5) | ((x1 & 31u) << 10) | ((y1 & 31u) << 15));\r
+  gpu_send(GPU2D_TRI | GPU2D_TRI_SECOND | (x2 & 31u) | ((y2 & 31u) << 5) | ((colour & 15u) << 20));\r
+}\r
+\r
+/* Waits until every command queued is drawn */\r
+static inline void gpu_wait(void) {\r
+  while (GPU2D_REG & GPU2D_BUSY) {\r
+  }\r
+}\r
+\r
+#ifdef __cplusplus\r
+}\r
+#endif\r
+\r
+#endif\r
+`,me=`// SPDX-License-Identifier: MIT\r
 // <initializer_list> for the RV32I template: what \`{1, 2, 3}\` becomes when a function takes std::initializer_list,\r
 // and what a range-for over a braced list needs. The compiler fills it in: a pointer to the items and their count.\r
 #ifndef LDS_INITIALIZER_LIST\r
@@ -34100,7 +34218,7 @@ constexpr const T *end(initializer_list<T> list) noexcept {\r
 }  // namespace std\r
 \r
 #endif\r
-`,pe=`/* SPDX-License-Identifier: MIT\r
+`,he=`/* SPDX-License-Identifier: MIT\r
  * Linker script of build target t-rom: the RV32I template with the ROM data port option (LDS-M profile v1.1 section 7,\r
  * src/presets/rv32i/romPort.ts), whose data bus reads the ROM too, and the 128 KB ROM its presets have (romKb).\r
  *   ROM 0x0000_0000 128 KB: code, read-only data (const tables, string literals) and the constructor list\r
@@ -34162,7 +34280,7 @@ SECTIONS\r
     *(.eh_frame .eh_frame_hdr .gcc_except_table .fini_array .dtors .comment .note .note.*)\r
   }\r
 }\r
-`,me=`/* SPDX-License-Identifier: MIT\r
+`,ge=`/* SPDX-License-Identifier: MIT\r
  * lds-rt.c: the run-time support the compiler calls on RV32I (no M extension, no C library).\r
  *   multiplication and division: __mulsi3, __divsi3, __udivsi3, __modsi3, __umodsi3 and the 64-bit\r
  *     __muldi3, __divdi3, __udivdi3, __moddi3, __umoddi3. Division by zero and INT_MIN / -1 give what the RISC-V M\r
@@ -34542,7 +34660,7 @@ __attribute__((weak)) void _ZdlPvj(void *p, size_t n) {\r
   (void)p;\r
   (void)n;\r
 }\r
-`,he=`/* SPDX-License-Identifier: MIT\r
+`,_e=`/* SPDX-License-Identifier: MIT\r
  * Linker script for the RV32I template (Harvard: the core fetches from the ROM, loads and stores go to the RAM).\r
  *   ROM 0x0000_0000 64 KB: code only (the data bus cannot read it)\r
  *   RAM 0x1000_0000 64 KB: read-only data, constructors, data, .bss and the stack (from the top, downwards)\r
@@ -34602,7 +34720,7 @@ SECTIONS\r
     *(.eh_frame .eh_frame_hdr .gcc_except_table .fini_array .dtors .comment .note .note.*)\r
   }\r
 }\r
-`,ge=`/* SPDX-License-Identifier: MIT\r
+`,ve=`/* SPDX-License-Identifier: MIT\r
  * Profile V (docs/design/profile-v-devices.md): everything in RAM at 0x8000_0000 (1 MB for the tests), the stack at\r
  * its top. The build target \`v\` (build.json) with crt0-v.S; tests/profile-v and tests/os-machine use it too. */\r
 OUTPUT_ARCH(riscv)\r
@@ -34633,7 +34751,7 @@ SECTIONS\r
   } > RAM\r
   __stack_top = ORIGIN(RAM) + LENGTH(RAM);\r
 }\r
-`,_e=`/* SPDX-License-Identifier: MIT\r
+`,ye=`/* SPDX-License-Identifier: MIT\r
  * lds.h: the I/O of the RV32I template in Logic Design Studio.\r
  *\r
  * Memory map: ROM 0x0000_0000 (code), RAM 0x1000_0000 (data and stack, 64 KB), MMIO 0xF000_0000:\r
@@ -34976,7 +35094,7 @@ static inline void print_hex(unsigned int value) {\r
 #endif\r
 \r
 #endif\r
-`,ve=`/* SPDX-License-Identifier: MIT\r
+`,be=`/* SPDX-License-Identifier: MIT\r
  * lds_gpio.h: the OS machine's pins in Logic Design Studio, for profile T (targets t-m, t-m-freertos) and profile V\r
  * (target v): the same addresses and interrupt numbers in both (docs/design/os-machine.md, section 9).\r
  *\r
@@ -35110,7 +35228,7 @@ static inline void plic_complete(unsigned int source) { LDS_PLIC_CLAIM = source;
 static inline int plic_pending(unsigned int source) { return (int)((LDS_PLIC_PENDING(source / 32u) >> (source % 32u)) & 1u); }\r
 \r
 #endif\r
-`,ye=`/* SPDX-License-Identifier: MIT\r
+`,xe=`/* SPDX-License-Identifier: MIT\r
  * lds_preempt.h: a small preemptive scheduler (a teaching RTOS) for the RV32I template's privileged variant and the\r
  * fast core in Logic Design Studio: LDS-M profile T (docs/design/lds-m-profile.md), build target t or t-m.\r
  *\r
@@ -35673,7 +35791,7 @@ static inline unsigned int rtos_yields(void) { return lds_preempt_sched_.yields;
 #endif\r
 \r
 #endif\r
-`,be=`/* SPDX-License-Identifier: MIT\r
+`,Se=`/* SPDX-License-Identifier: MIT\r
  * lds_task.h: a cooperative scheduler (a tiny RTOS) for the RV32I template in Logic Design Studio.\r
  *\r
  * Every task is a C function with a stack of its own. A task runs until it gives the processor up, with\r
@@ -36042,7 +36160,7 @@ __attribute__((weak)) unsigned long long task_uptime(void) {\r
 #endif\r
 \r
 #endif\r
-`,xe=`// SPDX-License-Identifier: MIT\r
+`,T=`// SPDX-License-Identifier: MIT\r
 // <new> for the RV32I template: placement new only. There is no heap, so \`new T\` (without a place) does not link;\r
 // build objects in static storage instead:\r
 //   alignas(Thing) static unsigned char room[sizeof(Thing)];\r
@@ -36557,9 +36675,139 @@ static inline void vga_cursor_style(unsigned int style) { VGA_STYLE = style & 7u
 #endif\r
 \r
 #endif\r
-`;function j(e){return typeof e!=`string`||e.length===0||e.length>260||e.includes(`\0`)||e.includes(`:`)||e.startsWith(`/`)||e.startsWith(`\\`)?!1:e.split(/[\\/]/).every(e=>e!==``&&e!==`.`&&e!==`..`)}let M=`toolchain/rv32i`,Se=/^(.+?):(\d+):(?:(\d+):)? (fatal error|error|warning|note|remark): (.*)$/,Ce=/^(?:clang(?:\+\+)?|clang-\d+)(?:\.exe)?: (fatal error|error|warning|note): (.*)$/i,we=/^(?:ld\.lld|lld|ld)(?:\.exe)?: (error|warning): (.*)$/i,Te=/^(?:In file included from|\s+from) (.+?):(\d+):?$/,Ee=/^>>> (?:referenced by|defined at) (.+?)(?::(\d+))?(?: \((.*)\))?$/,De=/^\d+ (?:errors?|warnings?)(?: and \d+ (?:errors?|warnings?))? generated\.$/,N=e=>String(e).replace(/\\/g,`/`);function P(e,t,n){if(!t)return null;let r=N(t).replace(/\/+$/,``)+`/`,i=n?e.toLowerCase():e,a=n?r.toLowerCase():r;return i.startsWith(a)?e.slice(r.length):null}function Oe({srcDir:e,tmpDir:t,toolchainDir:n,isWin:r=!1}={}){return i=>{let a=N(i).trim(),o=P(a,e,r);if(o!==null)return{file:o,system:!1};let s=P(a,n,r);if(s!==null)return{file:`${M}/${s}`,system:!0};let c=P(a,t,r);if(c!==null)return{file:c,system:!1};for(;a.startsWith(`./`);)a=a.slice(2);return{file:a,system:!1}}}function F(e,{srcDir:t,tmpDir:n,toolchainDir:r,isWin:i=!1}={}){let a=String(e),o=(e,t)=>{if(e)for(let n of/* @__PURE__ */ new Set([e,N(e)])){let e=n.replace(/[\\/]+$/,``).replace(/[.*+?^${}()|[\]\\]/g,`\\$&`);a=a.replace(RegExp(`${e}[\\\\/]`,i?`gi`:`g`),t)}};return o(r,`${M}/`),o(t,``),o(n,``),a}function ke(e,t={}){let n=Oe(t),r=e=>F(e,t),i=String(e||``).replace(/\r\n?/g,`
+`,j=`/* SPDX-License-Identifier: MIT\r
+ * xform3d.h: the gate-level 3D vertex transform on the expansion bus (the "RV32I Game Console + 2D GPU at Gate Level"\r
+ * preset, slot 2 next to the 2D GPU of gpu2d.h). It turns a vertex into a point of the 32 x 32 screen by itself:\r
+ * eye = M v + T, then the perspective divide, in 103 clock cycles, while the CPU waits or goes on. It only computes:\r
+ * send its points on to the 2D GPU (gpu_line, ...) or draw them with draw_pixel.\r
+ *\r
+ * Slot XFORM3D_SLOT (2 unless you define it before including this file), at EXP_CS(XFORM3D_SLOT) = 0xF000_1400.\r
+ * Every register holds three signed 10-bit fields, bits 9:0, 19:10, 29:20 (xform_pack):\r
+ *   +00 ROW0, +04 ROW1, +08 ROW2  the rotation matrix, row by row, signed 2.8: XFORM3D_ONE (256) is 1.0\r
+ *   +0C T                         the translation (TX, TY, TZ), signed 4.6: XFORM3D_UNIT (64) is 1.0\r
+ *   +10 VERTEX                    the vertex (X, Y, Z), signed 4.6; this store starts the transform\r
+ *   a load from the slot reads RESULT: bits 4:0 X, 9:5 Y (the 2D GPU's X0, Y0 fields: XFORM3D_XY), 29:10 the eye's\r
+ *   z (16384 = 1.0, for sorting faces far to near: xform_depth), bit 30 OFF, bit 31 BUSY (the others read 0 then)\r
+ * The eye is at the origin looking along +Z, X to the right and Y up; the focal length is 32 pixels, so a vertex at\r
+ * x = 1.0 seen at depth 4.0 is 8 pixels right of the centre: X = 16 + floor(32 x / z), Y = 15 - floor(32 y / z).\r
+ * OFF: z is nearer than 0.25 or the point is off the screen. Write the matrix and T while BUSY = 0 (they are read\r
+ * during the transform); a VERTEX store while BUSY starts again with the new vertex.\r
+ * The ranges: matrix entries -2.0 ... 1.996, translation and vertex -8.0 ... 7.98 (eye fits, nothing overflows).\r
+ */\r
+#ifndef LDS_XFORM3D_H\r
+#define LDS_XFORM3D_H\r
+\r
+#include "lds.h"\r
+\r
+#ifndef XFORM3D_SLOT\r
+#define XFORM3D_SLOT 2\r
+#endif\r
+\r
+#define XFORM3D_BASE (0xF0001000u + 0x200u * (unsigned int)(XFORM3D_SLOT))\r
+#define XFORM3D_REG(n) (*(volatile unsigned int *)(XFORM3D_BASE + 4u * (unsigned int)(n)))\r
+\r
+#define XFORM3D_ROW0 0\r
+#define XFORM3D_ROW1 1\r
+#define XFORM3D_ROW2 2\r
+#define XFORM3D_T 3\r
+#define XFORM3D_VERTEX 4\r
+#define XFORM3D_RESULT 0\r
+\r
+#define XFORM3D_BUSY (1u << 31)\r
+#define XFORM3D_OFF (1u << 30)\r
+#define XFORM3D_ONE 256\r
+#define XFORM3D_UNIT 64\r
+/* The screen point of a result word as the 2D GPU's X0 | Y0 << 5 (shift it by 10 for X1, Y1) */\r
+#define XFORM3D_XY(r) ((r) & 0x3ffu)\r
+\r
+#ifdef __cplusplus\r
+extern "C" {\r
+#endif\r
+\r
+/* A register word of three signed 10-bit fields */\r
+static inline unsigned int xform_pack(int a, int b, int c) {\r
+  return ((unsigned int)a & 0x3ffu) | (((unsigned int)b & 0x3ffu) << 10) | (((unsigned int)c & 0x3ffu) << 20);\r
+}\r
+\r
+/* Sets the matrix: m[3 r + c] is row r, column c, signed 2.8 (XFORM3D_ONE = 1.0) */\r
+static inline void xform_matrix(const int m[9]) {\r
+  XFORM3D_REG(XFORM3D_ROW0) = xform_pack(m[0], m[1], m[2]);\r
+  XFORM3D_REG(XFORM3D_ROW1) = xform_pack(m[3], m[4], m[5]);\r
+  XFORM3D_REG(XFORM3D_ROW2) = xform_pack(m[6], m[7], m[8]);\r
+}\r
+\r
+/* Sets the translation, signed 4.6 (XFORM3D_UNIT = 1.0): 0, 0, 4 * XFORM3D_UNIT puts the model 4.0 in front of the eye */\r
+static inline void xform_translate(int x, int y, int z) { XFORM3D_REG(XFORM3D_T) = xform_pack(x, y, z); }\r
+\r
+/* sin(i * 2pi / 256) * 16384 for a quarter turn, i = 0 ... 64 (the 3D chip's table) */\r
+static const short xform_quarter_sine[65] = {\r
+    0,     402,   804,   1205,  1606,  2006,  2404,  2801,  3196,  3590,  3981,  4370,  4756,  5139,  5520,  5897,  6270,\r
+    6639,  7005,  7366,  7723,  8076,  8423,  8765,  9102,  9434,  9760,  10080, 10394, 10702, 11003, 11297, 11585, 11866,\r
+    12140, 12406, 12665, 12916, 13160, 13395, 13623, 13842, 14053, 14256, 14449, 14635, 14811, 14978, 15137, 15286, 15426,\r
+    15557, 15679, 15791, 15893, 15986, 16069, 16143, 16207, 16261, 16305, 16340, 16364, 16379, 16384,\r
+};\r
+\r
+/* sin(a * 2pi / 256) in 2.14 (16384 = 1.0): a is 256 a turn */\r
+static inline int xform_sin(unsigned int a) {\r
+  unsigned int i = a & 255u;\r
+  if (i < 64u) return xform_quarter_sine[i];\r
+  if (i < 128u) return xform_quarter_sine[128u - i];\r
+  if (i < 192u) return -xform_quarter_sine[i - 128u];\r
+  return -xform_quarter_sine[256u - i];\r
+}\r
+\r
+static inline int xform_cos(unsigned int a) { return xform_sin(a + 64u); }\r
+\r
+/* a * b of two 2.14 numbers, in 2.14 */\r
+static inline int xform_mul14(int a, int b) { return (a * b) >> 14; }\r
+\r
+/*\r
+ * Sets the matrix of a rotation about X by ax, then about Y by ay, then about Z by az (256 a turn), as the 3D chip\r
+ * turns its shapes: M = Rz Ry Rx, computed in 2.14 and rounded to 2.8\r
+ */\r
+static inline void xform_rotate(unsigned int ax, unsigned int ay, unsigned int az) {\r
+  int sx = xform_sin(ax), cx = xform_cos(ax), sy = xform_sin(ay), cy = xform_cos(ay), sz = xform_sin(az), cz = xform_cos(az);\r
+  int czsy = xform_mul14(cz, sy), szsy = xform_mul14(sz, sy);\r
+  int m[9] = {\r
+      xform_mul14(cz, cy), xform_mul14(czsy, sx) - xform_mul14(sz, cx), xform_mul14(czsy, cx) + xform_mul14(sz, sx),\r
+      xform_mul14(sz, cy), xform_mul14(szsy, sx) + xform_mul14(cz, cx), xform_mul14(szsy, cx) - xform_mul14(cz, sx),\r
+      -sy,                 xform_mul14(cy, sx),                         xform_mul14(cy, cx),\r
+  };\r
+  for (int i = 0; i < 9; i++) m[i] = (m[i] + 32) >> 6;\r
+  xform_matrix(m);\r
+}\r
+\r
+/* Waits until the transform is done and gives the result word (XFORM3D_OFF, X in bits 4:0, Y in 9:5, z in 29:10) */\r
+static inline unsigned int xform_result(void) {\r
+  unsigned int r;\r
+  while ((r = XFORM3D_REG(XFORM3D_RESULT)) & XFORM3D_BUSY) {\r
+  }\r
+  return r;\r
+}\r
+\r
+/* The eye's z in result word r, 16384 = 1.0 (exact while z is not nearer than 0.25: 4096 ... 1,048,575) */\r
+static inline int xform_depth(unsigned int r) { return (int)((r >> 10) & 0xfffffu); }\r
+\r
+/* Starts the transform of vertex (x, y, z), signed 4.6, and goes on at once (xform_result waits for it) */\r
+static inline void xform_start(int x, int y, int z) { XFORM3D_REG(XFORM3D_VERTEX) = xform_pack(x, y, z); }\r
+\r
+/* Transforms vertex (x, y, z), signed 4.6: its screen point in *sx, *sy; 1 when it is on the screen, else 0 */\r
+static inline int xform_vertex(int x, int y, int z, unsigned int *sx, unsigned int *sy) {\r
+  xform_start(x, y, z);\r
+  unsigned int r = xform_result();\r
+  *sx = r & 31u;\r
+  *sy = (r >> 5) & 31u;\r
+  return (r & XFORM3D_OFF) == 0;\r
+}\r
+\r
+#ifdef __cplusplus\r
+}\r
+#endif\r
+\r
+#endif\r
+`;function Ce(e){return typeof e!=`string`||e.length===0||e.length>260||e.includes(`\0`)||e.includes(`:`)||e.startsWith(`/`)||e.startsWith(`\\`)?!1:e.split(/[\\/]/).every(e=>e!==``&&e!==`.`&&e!==`..`)}let M=`toolchain/rv32i`,we=/^(.+?):(\d+):(?:(\d+):)? (fatal error|error|warning|note|remark): (.*)$/,Te=/^(?:clang(?:\+\+)?|clang-\d+)(?:\.exe)?: (fatal error|error|warning|note): (.*)$/i,Ee=/^(?:ld\.lld|lld|ld)(?:\.exe)?: (error|warning): (.*)$/i,De=/^(?:In file included from|\s+from) (.+?):(\d+):?$/,Oe=/^>>> (?:referenced by|defined at) (.+?)(?::(\d+))?(?: \((.*)\))?$/,ke=/^\d+ (?:errors?|warnings?)(?: and \d+ (?:errors?|warnings?))? generated\.$/,N=e=>String(e).replace(/\\/g,`/`);function P(e,t,n){if(!t)return null;let r=N(t).replace(/\/+$/,``)+`/`,i=n?e.toLowerCase():e,a=n?r.toLowerCase():r;return i.startsWith(a)?e.slice(r.length):null}function Ae({srcDir:e,tmpDir:t,toolchainDir:n,isWin:r=!1}={}){return i=>{let a=N(i).trim(),o=P(a,e,r);if(o!==null)return{file:o,system:!1};let s=P(a,n,r);if(s!==null)return{file:`${M}/${s}`,system:!0};let c=P(a,t,r);if(c!==null)return{file:c,system:!1};for(;a.startsWith(`./`);)a=a.slice(2);return{file:a,system:!1}}}function F(e,{srcDir:t,tmpDir:n,toolchainDir:r,isWin:i=!1}={}){let a=String(e),o=(e,t)=>{if(e)for(let n of/* @__PURE__ */ new Set([e,N(e)])){let e=n.replace(/[\\/]+$/,``).replace(/[.*+?^${}()|[\]\\]/g,`\\$&`);a=a.replace(RegExp(`${e}[\\\\/]`,i?`gi`:`g`),t)}};return o(r,`${M}/`),o(t,``),o(n,``),a}function je(e,t={}){let n=Ae(t),r=e=>F(e,t),i=String(e||``).replace(/\r\n?/g,`
 `).split(`
-`),a=[],o=[],s=null;for(let e of i){if(e.trim()===``||De.test(e.trim()))continue;let t=Te.exec(e);if(t){o.push({file:n(t[1]).file,line:Number(t[2])});continue}if(s&&e.startsWith(`>>>`)){let t=Ee.exec(e.trim());if(t&&!/\.o$/i.test(t[1])){let e=n(t[1]),r=t[2]?Number(t[2]):null;s.file===null?(s.file=e.file,s.line=r,e.system&&(s.system=!0)):(s.related||=[]).push({file:e.file,line:r})}continue}s=null;let i=we.exec(e);if(i){s={file:null,line:null,col:null,severity:i[1].toLowerCase(),message:r(i[2]),tool:`ld.lld`},a.push(s),o=[];continue}let c=Ce.exec(e);if(c){let e=c[1].toLowerCase(),t=e===`fatal error`?`error`:e;a.push({file:null,line:null,col:null,severity:t,message:r(c[2]),tool:`clang`}),o=[];continue}let l=Se.exec(e);if(l){let e=n(l[1]),t=l[4],i=t===`fatal error`?`error`:t===`remark`?`note`:t,s={file:e.file,line:Number(l[2]),col:l[3]?Number(l[3]):null,severity:i,message:r(l[5]),tool:`clang`};e.system&&(s.system=!0),o.length&&(s.includedFrom=o),o=[],a.push(s)}}return a.some(e=>e.tool===`ld.lld`&&e.severity===`error`)?a.filter(e=>!(e.tool===`clang`&&e.file===null&&/^linker command failed/.test(e.message))):a}function Ae(e,t){if(!e.targets)return t===void 0?{flags:[],linkerScript:e.linkerScript,runtime:e.runtime,includes:[]}:null;let n=t??e.defaultTarget;if(n===void 0||!Object.hasOwn(e.targets,n))return null;let r=e.targets[n];return{flags:r.flags,linkerScript:r.linkerScript??e.linkerScript,runtime:r.runtime??e.runtime,includes:r.includes??[]}}function I(e){let t=/* @__PURE__ */ new Set([...e.runtime,...e.headers??[],e.linkerScript]);for(let n of Object.values(e.targets??{})){for(let e of n.runtime??[])t.add(e);n.linkerScript&&t.add(n.linkerScript)}return[...t]}function je(e){return[...new Set(Object.values(e.targets??{}).flatMap(e=>e.includes??[]))]}function Me(e,t){if(I(e).includes(t))return!0;let n=t.lastIndexOf(`/`);return n>0&&je(e).includes(t.slice(0,n))&&/\.(h|hh|hpp|inc)$/i.test(t)}function L(e,t){return n=>new Promise((r,i)=>{e({...n,instantiateWasm(e,n){return WebAssembly.instantiate(t,e).then(e=>n(e,t),i),{}}}).then(r,i)})}let Ne=[`-O0`,`-O1`,`-O2`,`-Os`],R=/\.(c|cc|cpp|cxx|s)$/i,Pe=/\.(h|hh|hpp|hxx|inc)$/i,Fe=/\.(cc|cpp|cxx)$/i,Ie=/\.S$/,z={files:64,fileBytes:1048576,inputBytes:4194304,elfBytes:16777216,logBytes:1048576},B=`/lds`,V=`${B}/src`,H=`${B}/tmp`,U=`${B}/toolchain/rv32i`,W=`/resource`,G={srcDir:V,tmpDir:H,toolchainDir:U,isWin:!1},K=(e,t,n)=>({ok:!1,error:{kind:e,message:t},log:``,diagnostics:[],...n}),Le=e=>typeof e==`string`?new TextEncoder().encode(e).length:e.length;function Re(e){return e.filter(e=>e.startsWith(`-Wl,`)).flatMap(e=>e.slice(4).split(`,`))}function ze(e){return e.filter(e=>!e.startsWith(`-Wl,`)&&!e.startsWith(`-fuse-ld=`))}async function q(e,t,n,r,i,a,o){let s=``,c=e=>{if(o.left<=0)return;let t=`${e}\n`;o.left-=t.length,s+=t},l=await e({noInitialRun:!0,thisProgram:t,print:c,printErr:c}),u=(e,t)=>{let n=e.split(`/`).slice(0,-1).join(`/`);n&&l.FS.mkdirTree(n),l.FS.writeFile(e,t)};for(let[e,t]of Object.entries(r))u(e,t);for(let e of i)l.FS.mkdirTree(e.split(`/`).slice(0,-1).join(`/`));l.FS.mkdirTree(a),l.FS.chdir(a);let d;try{d=l.callMain(n)}catch(e){let n=e?.status;typeof n==`number`?d=n:(d=134,c(`${t}: error: the compiler stopped: ${e instanceof Error?e.message:String(e)}`))}let f={};for(let e of i)try{f[e]=l.FS.readFile(e)}catch{}return{exitCode:d,output:s,files:f}}async function J(e,t,n,r={}){let i=Date.now(),a=n.optimization;if(a!==void 0&&!Ne.includes(a))return K(`bad-request`,`Unknown optimization level`);let o=n.files&&typeof n.files==`object`&&!Array.isArray(n.files)?Object.entries(n.files):[];if(o.length===0)return K(`bad-request`,`No source files`);if(o.length>z.files)return K(`bad-request`,`Too many files`);let s=0,c=/* @__PURE__ */ new Set;for(let[e,t]of o){if(!j(e))return K(`bad-request`,`Unsafe file name: ${e}`);if(!R.test(e)&&!Pe.test(e))return K(`bad-request`,`Not a C / C++ source or header: ${e}`);let n=e.replace(/\\/g,`/`).toLowerCase();if(c.has(n))return K(`bad-request`,`Duplicate file name: ${e}`);if(c.add(n),typeof t!=`string`&&!(t instanceof Uint8Array))return K(`bad-request`,`Bad file data: ${e}`);let r=Le(t);if(r>z.fileBytes)return K(`bad-request`,`File too large: ${e}`);s+=r}if(s>z.inputBytes)return K(`bad-request`,`Source files too large`);let l=o.map(([e])=>e.replace(/\\/g,`/`)).filter(e=>R.test(e));if(l.length===0)return K(`bad-request`,`No file to compile (only headers)`);let{build:u}=t,d=Ae(u,n.target);if(!d)return K(`bad-request`,`Unknown target`);let f={};for(let[e,t]of o)f[`${V}/${e.replace(/\\/g,`/`)}`]=t;for(let[e,n]of Object.entries(t.files))f[`${U}/${e}`]=n;let p={...f};for(let[t,n]of Object.entries(e.resource))p[`${W}/include/${t}`]=n;let m=[...d.runtime.map(e=>({path:`${U}/${e}`,label:`${U}/${e}`})),...l.map(e=>({path:e,label:e}))],h=l.some(e=>Fe.test(e)),g=[...ze(u.common),...d.flags,...h?u.cxx:[],a||u.optimization,`-fno-color-diagnostics`,`-fmessage-length=0`,`-resource-dir`,W,`-I${U}`,...d.includes.map(e=>`-I${U}/${e}`)],_={left:z.logBytes},v=``,y=!1,b={},x=m.length+1;for(let[t,n]of m.entries()){r.onStep?.({tool:`clang`,file:n.label,index:t,total:x});let i=n.path.split(`/`).pop(),a=`${H}/${t}-${i.replace(/\.[^.]+$/,``)}.o`,o=n.path,s={},c=[];if(Ie.test(i)){let r=`${H}/${t}-${i}.s`,a=await q(e.clang,`clang`,[...g,`-E`,`-x`,`assembler-with-cpp`,n.path,`-o`,r],p,[r],V,_);if(v+=a.output,a.exitCode!==0||!a.files[r]){y=!0;continue}o=r,s={[r]:a.files[r]},c=[`-x`,`assembler`]}/\.s$/i.test(i)&&(c=[`-Qunused-arguments`,...c]);let l=await q(e.clang,`clang`,[...g,`-c`,...c,o,`-o`,a],{...p,...s},[a],V,_);v+=l.output,l.exitCode!==0||!l.files[a]?y=!0:b[a]=l.files[a]}if(_.left<=0)return K(`output-limit`,`Too much compiler output`,{log:F(v,G).trim(),durationMs:Date.now()-i});let S;if(!y){r.onStep?.({tool:`ld.lld`,file:`program.elf`,index:m.length,total:x});let t=`${B}/out/program.elf`,n=[`-Bstatic`,`-m`,`elf32lriscv`,`-X`,`-T`,`${U}/${d.linkerScript}`,...Re(u.common),...Object.keys(b),`-o`,t],a=await q(e.lld,`ld.lld`,n,{...f,...b},[t],V,_);if(v+=a.output,_.left<=0)return K(`output-limit`,`Too much compiler output`,{log:F(v,G).trim(),durationMs:Date.now()-i});a.exitCode===0&&a.files[t]&&(S=a.files[t])}let C=v.replace(/\r\n/g,`
-`).trim(),w={log:F(C,G),diagnostics:ke(C,G),durationMs:Date.now()-i};return S?S.length>z.elfBytes?K(`output-limit`,`The ELF file is too large`,w):{ok:!0,elf:S,...w}:{ok:!1,...w}}var Be={comment:`How a C / C++ program for the RV32I template is built: clang <common> <target flags> <cxx if any C++ source> <optimization> -I<this folder> -I<this folder>/<include...> -T <linkerScript> <runtime...> <sources...> -o <out.elf>. The target (targets, defaultTarget when a request names none) picks the -march; it may also name its own linkerScript, runtime and includes (folders of this one, searched after it). Read by the desktop app (electron/rv32iCompiler.cjs), by the web edition's WebAssembly clang (src/tools/rv32iClang/core.ts) and by tests/rv32i-c.`,common:[`--target=riscv32-unknown-elf`,`-mabi=ilp32`,`-ffreestanding`,`-nostdlib`,`-ffunction-sections`,`-fdata-sections`,`-fuse-ld=lld`,`-Wl,--gc-sections`,`-Wall`],targets:{rv32i:{comment:`Plain RV32I, no CSR instructions: the v3 template and every sample (the default)`,flags:[`-march=rv32i`]},t:{comment:`LDS-M profile T (docs/design/lds-m-profile.md): RV32I + Zicsr + Zifencei, runs on the privileged template and on the fast core`,flags:[`-march=rv32i_zicsr_zifencei`]},"t-m":{comment:`LDS-M profile T with the M extension: the fast core (RV32IM part) only`,flags:[`-march=rv32im_zicsr_zifencei`]},"t-freertos":{comment:`Profile T with FreeRTOS-Kernel V11.1.0 (toolchain/rv32i/freertos): the kernel, its RISC-V port, heap_4 and lds_freertos.c are built with the program, which includes FreeRTOS.h, task.h, queue.h, semphr.h, timers.h. Both layers`,flags:[`-march=rv32i_zicsr_zifencei`],runtime:[`crt0.S`,`lds-rt.c`,`freertos/tasks.c`,`freertos/queue.c`,`freertos/list.c`,`freertos/timers.c`,`freertos/portable/MemMang/heap_4.c`,`freertos/portable/GCC/RISC-V/port.c`,`freertos/portable/GCC/RISC-V/portASM.S`,`freertos/lds/lds_freertos.c`],includes:[`freertos/lds`,`freertos/include`,`freertos/portable/GCC/RISC-V`,`freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions`]},"t-m-freertos":{comment:`t-freertos with the M extension: the fast core only`,flags:[`-march=rv32im_zicsr_zifencei`],runtime:[`crt0.S`,`lds-rt.c`,`freertos/tasks.c`,`freertos/queue.c`,`freertos/list.c`,`freertos/timers.c`,`freertos/portable/MemMang/heap_4.c`,`freertos/portable/GCC/RISC-V/port.c`,`freertos/portable/GCC/RISC-V/portASM.S`,`freertos/lds/lds_freertos.c`],includes:[`freertos/lds`,`freertos/include`,`freertos/portable/GCC/RISC-V`,`freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions`]},"t-rom":{comment:`Profile T with the template's ROM data port option (docs/design/lds-m-profile.md section 7): RV32I + Zicsr + Zifencei, .rodata and the constructor list in the ROM of 128 KB (lds-rom.ld), so constant tables do not take RAM. The template with the option and the 128 KB ROM (RV32I + ROM Data Port, plain or privileged) and the fast core (profile T, a 128 KB ROM for a program past 64 KB); not the template without it`,flags:[`-march=rv32i_zicsr_zifencei`],linkerScript:`lds-rom.ld`},v:{comment:`Profile V (QEMU virt-like, the OS machine): RV32IMA + Zicsr + Zifencei, everything in RAM at 0x8000_0000 (lds-v.ld, 1 MB, the stack at its top), crt0-v.S (M-mode: mtvec, .bss, exit through the test finisher at 0x0010_0000). The devices are profile V's (16550 UART at 0x1000_0000), not lds.h's`,flags:[`-march=rv32ima_zicsr_zifencei`],linkerScript:`lds-v.ld`,runtime:[`crt0-v.S`,`lds-rt.c`]}},defaultTarget:`rv32i`,cxx:[`-fno-exceptions`,`-fno-rtti`,`-fno-threadsafe-statics`],optimization:`-O2`,linkerScript:`lds-rv32i.ld`,runtime:[`crt0.S`,`lds-rt.c`],headers:[`lds.h`,`string.h`,`g3d.h`,`uart.h`,`vga_text.h`,`tilesprite.h`,`lds_task.h`,`lds_preempt.h`,`lds_gpio.h`,`new`,`initializer_list`,`utility`]};let Ve=/* #__PURE__ */ Object.assign({"../../../toolchain/rv32i/build.json":e,"../../../toolchain/rv32i/crt0-v.S":t,"../../../toolchain/rv32i/crt0.S":n,"../../../toolchain/rv32i/freertos/include/FreeRTOS.h":r,"../../../toolchain/rv32i/freertos/include/StackMacros.h":i,"../../../toolchain/rv32i/freertos/include/atomic.h":a,"../../../toolchain/rv32i/freertos/include/croutine.h":o,"../../../toolchain/rv32i/freertos/include/deprecated_definitions.h":s,"../../../toolchain/rv32i/freertos/include/event_groups.h":c,"../../../toolchain/rv32i/freertos/include/list.h":l,"../../../toolchain/rv32i/freertos/include/message_buffer.h":u,"../../../toolchain/rv32i/freertos/include/mpu_prototypes.h":d,"../../../toolchain/rv32i/freertos/include/mpu_syscall_numbers.h":f,"../../../toolchain/rv32i/freertos/include/mpu_wrappers.h":p,"../../../toolchain/rv32i/freertos/include/newlib-freertos.h":m,"../../../toolchain/rv32i/freertos/include/picolibc-freertos.h":h,"../../../toolchain/rv32i/freertos/include/portable.h":g,"../../../toolchain/rv32i/freertos/include/projdefs.h":_,"../../../toolchain/rv32i/freertos/include/queue.h":v,"../../../toolchain/rv32i/freertos/include/semphr.h":y,"../../../toolchain/rv32i/freertos/include/stack_macros.h":b,"../../../toolchain/rv32i/freertos/include/stream_buffer.h":x,"../../../toolchain/rv32i/freertos/include/task.h":S,"../../../toolchain/rv32i/freertos/include/timers.h":C,"../../../toolchain/rv32i/freertos/lds/FreeRTOSConfig.h":w,"../../../toolchain/rv32i/freertos/lds/lds_freertos.c":T,"../../../toolchain/rv32i/freertos/lds/stdlib.h":ee,"../../../toolchain/rv32i/freertos/list.c":te,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions/freertos_risc_v_chip_specific_extensions.h":ne,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/port.c":re,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portASM.S":ie,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portContext.h":ae,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portmacro.h":oe,"../../../toolchain/rv32i/freertos/portable/MemMang/heap_4.c":se,"../../../toolchain/rv32i/freertos/queue.c":ce,"../../../toolchain/rv32i/freertos/tasks.c":le,"../../../toolchain/rv32i/freertos/timers.c":ue,"../../../toolchain/rv32i/g3d.h":de,"../../../toolchain/rv32i/initializer_list":fe,"../../../toolchain/rv32i/lds-rom.ld":pe,"../../../toolchain/rv32i/lds-rt.c":me,"../../../toolchain/rv32i/lds-rv32i.ld":he,"../../../toolchain/rv32i/lds-v.ld":ge,"../../../toolchain/rv32i/lds.h":_e,"../../../toolchain/rv32i/lds_gpio.h":ve,"../../../toolchain/rv32i/lds_preempt.h":ye,"../../../toolchain/rv32i/lds_task.h":be,"../../../toolchain/rv32i/new":xe,"../../../toolchain/rv32i/string.h":E,"../../../toolchain/rv32i/tilesprite.h":D,"../../../toolchain/rv32i/uart.h":O,"../../../toolchain/rv32i/utility":k,"../../../toolchain/rv32i/vga_text.h":A});function He(){let e=Be,t=Object.fromEntries(Object.entries(Ve).map(([e,t])=>[e.slice(25),t])),n={};for(let r of I(e)){if(typeof t[r]!=`string`)throw Error(`toolchain/rv32i/${r} is missing from the bundle`);n[r]=t[r]}for(let[r,i]of Object.entries(t))Me(e,r)&&(n[r]=i);return{build:e,files:n}}let Y=self,X=e=>Y.postMessage(e);var Z=class extends Error{kind;constructor(e,t){super(t),this.kind=e}};let Ue=e=>[...new Uint8Array(e)].map(e=>e.toString(16).padStart(2,`0`)).join(``);async function We(e){let t=Object.keys(e.pins),n=t.reduce((t,n)=>t+e.pins[n].bytes,0),r={},i=()=>X({type:`download`,id:e.id,loaded:Object.values(r).reduce((e,t)=>e+t,0),total:n}),a=null;try{a=e.cacheName&&typeof caches<`u`?await caches.open(e.cacheName):null}catch{a=null}return Object.fromEntries(await Promise.all(t.map(async t=>{let n=e.pins[t],o=new URL(t,e.baseUrl).href,s=async e=>e.length===n.bytes&&Ue(await crypto.subtle.digest(`SHA-256`,e))===n.sha256,c=a?await a.match(o):void 0;if(c){let e=new Uint8Array(await c.arrayBuffer());if(await s(e))return r[t]=n.bytes,i(),[t,e];await a?.delete(o)}let l;try{l=await fetch(o)}catch(e){throw new Z(`download`,`${t}: ${e instanceof Error?e.message:String(e)}`)}if(!l.ok||!l.body)throw new Z(`download`,`${t}: HTTP ${l.status}`);let u=l.body.getReader(),d=[],f=0;for(;;){let{done:e,value:a}=await u.read();if(e)break;d.push(a),f+=a.length,r[t]=Math.min(f,n.bytes),i()}let p=new Uint8Array(f),m=0;for(let e of d)p.set(e,m),m+=e.length;if(!await s(p))throw new Z(`integrity`,`${t}: the file does not match its pinned SHA-256`);try{await a?.put(o,new Response(p,{headers:{"Content-Type":l.headers.get(`Content-Type`)??`application/octet-stream`}}))}catch{}return[t,p]})))}async function Q(e){let t=URL.createObjectURL(new Blob([e],{type:`text/javascript`}));try{return(await import(
+`),a=[],o=[],s=null;for(let e of i){if(e.trim()===``||ke.test(e.trim()))continue;let t=De.exec(e);if(t){o.push({file:n(t[1]).file,line:Number(t[2])});continue}if(s&&e.startsWith(`>>>`)){let t=Oe.exec(e.trim());if(t&&!/\.o$/i.test(t[1])){let e=n(t[1]),r=t[2]?Number(t[2]):null;s.file===null?(s.file=e.file,s.line=r,e.system&&(s.system=!0)):(s.related||=[]).push({file:e.file,line:r})}continue}s=null;let i=Ee.exec(e);if(i){s={file:null,line:null,col:null,severity:i[1].toLowerCase(),message:r(i[2]),tool:`ld.lld`},a.push(s),o=[];continue}let c=Te.exec(e);if(c){let e=c[1].toLowerCase(),t=e===`fatal error`?`error`:e;a.push({file:null,line:null,col:null,severity:t,message:r(c[2]),tool:`clang`}),o=[];continue}let l=we.exec(e);if(l){let e=n(l[1]),t=l[4],i=t===`fatal error`?`error`:t===`remark`?`note`:t,s={file:e.file,line:Number(l[2]),col:l[3]?Number(l[3]):null,severity:i,message:r(l[5]),tool:`clang`};e.system&&(s.system=!0),o.length&&(s.includedFrom=o),o=[],a.push(s)}}return a.some(e=>e.tool===`ld.lld`&&e.severity===`error`)?a.filter(e=>!(e.tool===`clang`&&e.file===null&&/^linker command failed/.test(e.message))):a}function Me(e,t){if(!e.targets)return t===void 0?{flags:[],linkerScript:e.linkerScript,runtime:e.runtime,includes:[]}:null;let n=t??e.defaultTarget;if(n===void 0||!Object.hasOwn(e.targets,n))return null;let r=e.targets[n];return{flags:r.flags,linkerScript:r.linkerScript??e.linkerScript,runtime:r.runtime??e.runtime,includes:r.includes??[]}}function I(e){let t=/* @__PURE__ */ new Set([...e.runtime,...e.headers??[],e.linkerScript]);for(let n of Object.values(e.targets??{})){for(let e of n.runtime??[])t.add(e);n.linkerScript&&t.add(n.linkerScript)}return[...t]}function Ne(e){return[...new Set(Object.values(e.targets??{}).flatMap(e=>e.includes??[]))]}function Pe(e,t){if(I(e).includes(t))return!0;let n=t.lastIndexOf(`/`);return n>0&&Ne(e).includes(t.slice(0,n))&&/\.(h|hh|hpp|inc)$/i.test(t)}function L(e,t){return n=>new Promise((r,i)=>{e({...n,instantiateWasm(e,n){return WebAssembly.instantiate(t,e).then(e=>n(e,t),i),{}}}).then(r,i)})}let Fe=[`-O0`,`-O1`,`-O2`,`-Os`],R=/\.(c|cc|cpp|cxx|s)$/i,Ie=/\.(h|hh|hpp|hxx|inc)$/i,Le=/\.(cc|cpp|cxx)$/i,Re=/\.S$/,z={files:64,fileBytes:1048576,inputBytes:4194304,elfBytes:16777216,logBytes:1048576},B=`/lds`,V=`${B}/src`,H=`${B}/tmp`,U=`${B}/toolchain/rv32i`,W=`/resource`,G={srcDir:V,tmpDir:H,toolchainDir:U,isWin:!1},K=(e,t,n)=>({ok:!1,error:{kind:e,message:t},log:``,diagnostics:[],...n}),ze=e=>typeof e==`string`?new TextEncoder().encode(e).length:e.length;function Be(e){return e.filter(e=>e.startsWith(`-Wl,`)).flatMap(e=>e.slice(4).split(`,`))}function Ve(e){return e.filter(e=>!e.startsWith(`-Wl,`)&&!e.startsWith(`-fuse-ld=`))}async function q(e,t,n,r,i,a,o){let s=``,c=e=>{if(o.left<=0)return;let t=`${e}\n`;o.left-=t.length,s+=t},l=await e({noInitialRun:!0,thisProgram:t,print:c,printErr:c}),u=(e,t)=>{let n=e.split(`/`).slice(0,-1).join(`/`);n&&l.FS.mkdirTree(n),l.FS.writeFile(e,t)};for(let[e,t]of Object.entries(r))u(e,t);for(let e of i)l.FS.mkdirTree(e.split(`/`).slice(0,-1).join(`/`));l.FS.mkdirTree(a),l.FS.chdir(a);let d;try{d=l.callMain(n)}catch(e){let n=e?.status;typeof n==`number`?d=n:(d=134,c(`${t}: error: the compiler stopped: ${e instanceof Error?e.message:String(e)}`))}let f={};for(let e of i)try{f[e]=l.FS.readFile(e)}catch{}return{exitCode:d,output:s,files:f}}async function He(e,t,n,r={}){let i=Date.now(),a=n.optimization;if(a!==void 0&&!Fe.includes(a))return K(`bad-request`,`Unknown optimization level`);let o=n.files&&typeof n.files==`object`&&!Array.isArray(n.files)?Object.entries(n.files):[];if(o.length===0)return K(`bad-request`,`No source files`);if(o.length>z.files)return K(`bad-request`,`Too many files`);let s=0,c=/* @__PURE__ */ new Set;for(let[e,t]of o){if(!Ce(e))return K(`bad-request`,`Unsafe file name: ${e}`);if(!R.test(e)&&!Ie.test(e))return K(`bad-request`,`Not a C / C++ source or header: ${e}`);let n=e.replace(/\\/g,`/`).toLowerCase();if(c.has(n))return K(`bad-request`,`Duplicate file name: ${e}`);if(c.add(n),typeof t!=`string`&&!(t instanceof Uint8Array))return K(`bad-request`,`Bad file data: ${e}`);let r=ze(t);if(r>z.fileBytes)return K(`bad-request`,`File too large: ${e}`);s+=r}if(s>z.inputBytes)return K(`bad-request`,`Source files too large`);let l=o.map(([e])=>e.replace(/\\/g,`/`)).filter(e=>R.test(e));if(l.length===0)return K(`bad-request`,`No file to compile (only headers)`);let{build:u}=t,d=Me(u,n.target);if(!d)return K(`bad-request`,`Unknown target`);let f={};for(let[e,t]of o)f[`${V}/${e.replace(/\\/g,`/`)}`]=t;for(let[e,n]of Object.entries(t.files))f[`${U}/${e}`]=n;let p={...f};for(let[t,n]of Object.entries(e.resource))p[`${W}/include/${t}`]=n;let m=[...d.runtime.map(e=>({path:`${U}/${e}`,label:`${U}/${e}`})),...l.map(e=>({path:e,label:e}))],h=l.some(e=>Le.test(e)),g=[...Ve(u.common),...d.flags,...h?u.cxx:[],a||u.optimization,`-fno-color-diagnostics`,`-fmessage-length=0`,`-resource-dir`,W,`-I${U}`,...d.includes.map(e=>`-I${U}/${e}`)],_={left:z.logBytes},v=``,y=!1,b={},x=m.length+1;for(let[t,n]of m.entries()){r.onStep?.({tool:`clang`,file:n.label,index:t,total:x});let i=n.path.split(`/`).pop(),a=`${H}/${t}-${i.replace(/\.[^.]+$/,``)}.o`,o=n.path,s={},c=[];if(Re.test(i)){let r=`${H}/${t}-${i}.s`,a=await q(e.clang,`clang`,[...g,`-E`,`-x`,`assembler-with-cpp`,n.path,`-o`,r],p,[r],V,_);if(v+=a.output,a.exitCode!==0||!a.files[r]){y=!0;continue}o=r,s={[r]:a.files[r]},c=[`-x`,`assembler`]}/\.s$/i.test(i)&&(c=[`-Qunused-arguments`,...c]);let l=await q(e.clang,`clang`,[...g,`-c`,...c,o,`-o`,a],{...p,...s},[a],V,_);v+=l.output,l.exitCode!==0||!l.files[a]?y=!0:b[a]=l.files[a]}if(_.left<=0)return K(`output-limit`,`Too much compiler output`,{log:F(v,G).trim(),durationMs:Date.now()-i});let S;if(!y){r.onStep?.({tool:`ld.lld`,file:`program.elf`,index:m.length,total:x});let t=`${B}/out/program.elf`,n=[`-Bstatic`,`-m`,`elf32lriscv`,`-X`,`-T`,`${U}/${d.linkerScript}`,...Be(u.common),...Object.keys(b),`-o`,t],a=await q(e.lld,`ld.lld`,n,{...f,...b},[t],V,_);if(v+=a.output,_.left<=0)return K(`output-limit`,`Too much compiler output`,{log:F(v,G).trim(),durationMs:Date.now()-i});a.exitCode===0&&a.files[t]&&(S=a.files[t])}let C=v.replace(/\r\n/g,`
+`).trim(),w={log:F(C,G),diagnostics:je(C,G),durationMs:Date.now()-i};return S?S.length>z.elfBytes?K(`output-limit`,`The ELF file is too large`,w):{ok:!0,elf:S,...w}:{ok:!1,...w}}var J={comment:`How a C / C++ program for the RV32I template is built: clang <common> <target flags> <cxx if any C++ source> <optimization> -I<this folder> -I<this folder>/<include...> -T <linkerScript> <runtime...> <sources...> -o <out.elf>. The target (targets, defaultTarget when a request names none) picks the -march; it may also name its own linkerScript, runtime and includes (folders of this one, searched after it). Read by the desktop app (electron/rv32iCompiler.cjs), by the web edition's WebAssembly clang (src/tools/rv32iClang/core.ts) and by tests/rv32i-c.`,common:[`--target=riscv32-unknown-elf`,`-mabi=ilp32`,`-ffreestanding`,`-nostdlib`,`-ffunction-sections`,`-fdata-sections`,`-fuse-ld=lld`,`-Wl,--gc-sections`,`-Wall`],targets:{rv32i:{comment:`Plain RV32I, no CSR instructions: the v3 template and every sample (the default)`,flags:[`-march=rv32i`]},t:{comment:`LDS-M profile T (docs/design/lds-m-profile.md): RV32I + Zicsr + Zifencei, runs on the privileged template and on the fast core`,flags:[`-march=rv32i_zicsr_zifencei`]},"t-m":{comment:`LDS-M profile T with the M extension: the fast core (RV32IM part) only`,flags:[`-march=rv32im_zicsr_zifencei`]},"t-freertos":{comment:`Profile T with FreeRTOS-Kernel V11.1.0 (toolchain/rv32i/freertos): the kernel, its RISC-V port, heap_4 and lds_freertos.c are built with the program, which includes FreeRTOS.h, task.h, queue.h, semphr.h, timers.h. Both layers`,flags:[`-march=rv32i_zicsr_zifencei`],runtime:[`crt0.S`,`lds-rt.c`,`freertos/tasks.c`,`freertos/queue.c`,`freertos/list.c`,`freertos/timers.c`,`freertos/portable/MemMang/heap_4.c`,`freertos/portable/GCC/RISC-V/port.c`,`freertos/portable/GCC/RISC-V/portASM.S`,`freertos/lds/lds_freertos.c`],includes:[`freertos/lds`,`freertos/include`,`freertos/portable/GCC/RISC-V`,`freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions`]},"t-m-freertos":{comment:`t-freertos with the M extension: the fast core only`,flags:[`-march=rv32im_zicsr_zifencei`],runtime:[`crt0.S`,`lds-rt.c`,`freertos/tasks.c`,`freertos/queue.c`,`freertos/list.c`,`freertos/timers.c`,`freertos/portable/MemMang/heap_4.c`,`freertos/portable/GCC/RISC-V/port.c`,`freertos/portable/GCC/RISC-V/portASM.S`,`freertos/lds/lds_freertos.c`],includes:[`freertos/lds`,`freertos/include`,`freertos/portable/GCC/RISC-V`,`freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions`]},"t-rom":{comment:`Profile T with the template's ROM data port option (docs/design/lds-m-profile.md section 7): RV32I + Zicsr + Zifencei, .rodata and the constructor list in the ROM of 128 KB (lds-rom.ld), so constant tables do not take RAM. The template with the option and the 128 KB ROM (RV32I + ROM Data Port, plain or privileged) and the fast core (profile T, a 128 KB ROM for a program past 64 KB); not the template without it`,flags:[`-march=rv32i_zicsr_zifencei`],linkerScript:`lds-rom.ld`},v:{comment:`Profile V (QEMU virt-like, the OS machine): RV32IMA + Zicsr + Zifencei, everything in RAM at 0x8000_0000 (lds-v.ld, 1 MB, the stack at its top), crt0-v.S (M-mode: mtvec, .bss, exit through the test finisher at 0x0010_0000). The devices are profile V's (16550 UART at 0x1000_0000), not lds.h's`,flags:[`-march=rv32ima_zicsr_zifencei`],linkerScript:`lds-v.ld`,runtime:[`crt0-v.S`,`lds-rt.c`]}},defaultTarget:`rv32i`,cxx:[`-fno-exceptions`,`-fno-rtti`,`-fno-threadsafe-statics`],optimization:`-O2`,linkerScript:`lds-rv32i.ld`,runtime:[`crt0.S`,`lds-rt.c`],headers:[`lds.h`,`string.h`,`g3d.h`,`uart.h`,`vga_text.h`,`tilesprite.h`,`gpu2d.h`,`xform3d.h`,`lds_task.h`,`lds_preempt.h`,`lds_gpio.h`,`new`,`initializer_list`,`utility`]};let Ue=/* #__PURE__ */ Object.assign({"../../../toolchain/rv32i/build.json":e,"../../../toolchain/rv32i/crt0-v.S":t,"../../../toolchain/rv32i/crt0.S":n,"../../../toolchain/rv32i/freertos/include/FreeRTOS.h":r,"../../../toolchain/rv32i/freertos/include/StackMacros.h":i,"../../../toolchain/rv32i/freertos/include/atomic.h":a,"../../../toolchain/rv32i/freertos/include/croutine.h":o,"../../../toolchain/rv32i/freertos/include/deprecated_definitions.h":s,"../../../toolchain/rv32i/freertos/include/event_groups.h":c,"../../../toolchain/rv32i/freertos/include/list.h":l,"../../../toolchain/rv32i/freertos/include/message_buffer.h":u,"../../../toolchain/rv32i/freertos/include/mpu_prototypes.h":d,"../../../toolchain/rv32i/freertos/include/mpu_syscall_numbers.h":f,"../../../toolchain/rv32i/freertos/include/mpu_wrappers.h":p,"../../../toolchain/rv32i/freertos/include/newlib-freertos.h":m,"../../../toolchain/rv32i/freertos/include/picolibc-freertos.h":h,"../../../toolchain/rv32i/freertos/include/portable.h":g,"../../../toolchain/rv32i/freertos/include/projdefs.h":_,"../../../toolchain/rv32i/freertos/include/queue.h":v,"../../../toolchain/rv32i/freertos/include/semphr.h":y,"../../../toolchain/rv32i/freertos/include/stack_macros.h":b,"../../../toolchain/rv32i/freertos/include/stream_buffer.h":x,"../../../toolchain/rv32i/freertos/include/task.h":S,"../../../toolchain/rv32i/freertos/include/timers.h":C,"../../../toolchain/rv32i/freertos/lds/FreeRTOSConfig.h":w,"../../../toolchain/rv32i/freertos/lds/lds_freertos.c":ee,"../../../toolchain/rv32i/freertos/lds/stdlib.h":te,"../../../toolchain/rv32i/freertos/list.c":ne,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions/freertos_risc_v_chip_specific_extensions.h":re,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/port.c":ie,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portASM.S":ae,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portContext.h":oe,"../../../toolchain/rv32i/freertos/portable/GCC/RISC-V/portmacro.h":se,"../../../toolchain/rv32i/freertos/portable/MemMang/heap_4.c":ce,"../../../toolchain/rv32i/freertos/queue.c":le,"../../../toolchain/rv32i/freertos/tasks.c":ue,"../../../toolchain/rv32i/freertos/timers.c":de,"../../../toolchain/rv32i/g3d.h":fe,"../../../toolchain/rv32i/gpu2d.h":pe,"../../../toolchain/rv32i/initializer_list":me,"../../../toolchain/rv32i/lds-rom.ld":he,"../../../toolchain/rv32i/lds-rt.c":ge,"../../../toolchain/rv32i/lds-rv32i.ld":_e,"../../../toolchain/rv32i/lds-v.ld":ve,"../../../toolchain/rv32i/lds.h":ye,"../../../toolchain/rv32i/lds_gpio.h":be,"../../../toolchain/rv32i/lds_preempt.h":xe,"../../../toolchain/rv32i/lds_task.h":Se,"../../../toolchain/rv32i/new":T,"../../../toolchain/rv32i/string.h":E,"../../../toolchain/rv32i/tilesprite.h":D,"../../../toolchain/rv32i/uart.h":O,"../../../toolchain/rv32i/utility":k,"../../../toolchain/rv32i/vga_text.h":A,"../../../toolchain/rv32i/xform3d.h":j});function We(){let e=J,t=Object.fromEntries(Object.entries(Ue).map(([e,t])=>[e.slice(25),t])),n={};for(let r of I(e)){if(typeof t[r]!=`string`)throw Error(`toolchain/rv32i/${r} is missing from the bundle`);n[r]=t[r]}for(let[r,i]of Object.entries(t))Pe(e,r)&&(n[r]=i);return{build:e,files:n}}let Y=self,X=e=>Y.postMessage(e);var Z=class extends Error{kind;constructor(e,t){super(t),this.kind=e}};let Ge=e=>[...new Uint8Array(e)].map(e=>e.toString(16).padStart(2,`0`)).join(``);async function Ke(e){let t=Object.keys(e.pins),n=t.reduce((t,n)=>t+e.pins[n].bytes,0),r={},i=()=>X({type:`download`,id:e.id,loaded:Object.values(r).reduce((e,t)=>e+t,0),total:n}),a=null;try{a=e.cacheName&&typeof caches<`u`?await caches.open(e.cacheName):null}catch{a=null}return Object.fromEntries(await Promise.all(t.map(async t=>{let n=e.pins[t],o=new URL(t,e.baseUrl).href,s=async e=>e.length===n.bytes&&Ge(await crypto.subtle.digest(`SHA-256`,e))===n.sha256,c=a?await a.match(o):void 0;if(c){let e=new Uint8Array(await c.arrayBuffer());if(await s(e))return r[t]=n.bytes,i(),[t,e];await a?.delete(o)}let l;try{l=await fetch(o)}catch(e){throw new Z(`download`,`${t}: ${e instanceof Error?e.message:String(e)}`)}if(!l.ok||!l.body)throw new Z(`download`,`${t}: HTTP ${l.status}`);let u=l.body.getReader(),d=[],f=0;for(;;){let{done:e,value:a}=await u.read();if(e)break;d.push(a),f+=a.length,r[t]=Math.min(f,n.bytes),i()}let p=new Uint8Array(f),m=0;for(let e of d)p.set(e,m),m+=e.length;if(!await s(p))throw new Z(`integrity`,`${t}: the file does not match its pinned SHA-256`);try{await a?.put(o,new Response(p,{headers:{"Content-Type":l.headers.get(`Content-Type`)??`application/octet-stream`}}))}catch{}return[t,p]})))}async function Q(e){let t=URL.createObjectURL(new Blob([e],{type:`text/javascript`}));try{return(await import(
 /* @vite-ignore */
-t)).default}finally{URL.revokeObjectURL(t)}}let $=null;async function Ge(e){let t=await We(e),[n,r,i,a]=await Promise.all([Q(t[`clang.mjs`]),Q(t[`lld.mjs`]),WebAssembly.compile(t[`clang.wasm`]),WebAssembly.compile(t[`lld.wasm`])]);return{clang:L(n,i),lld:L(r,a),resource:JSON.parse(new TextDecoder().decode(t[`resource.json`]))}}Y.onmessage=async e=>{let t=e.data;if(t?.type===`compile`)try{$??=Ge(t);let e;try{e=await $}catch(e){throw $=null,e}let n=await J(e,He(),{files:t.files,optimization:t.optimization,target:t.target},{onStep:e=>X({type:`step`,id:t.id,...e})});X({type:`done`,id:t.id,result:n})}catch(e){let n=e instanceof Z?e.kind:`internal`;X({type:`failed`,id:t.id,kind:n,message:e instanceof Error?e.message:String(e)})}}})();
+t)).default}finally{URL.revokeObjectURL(t)}}let $=null;async function qe(e){let t=await Ke(e),[n,r,i,a]=await Promise.all([Q(t[`clang.mjs`]),Q(t[`lld.mjs`]),WebAssembly.compile(t[`clang.wasm`]),WebAssembly.compile(t[`lld.wasm`])]);return{clang:L(n,i),lld:L(r,a),resource:JSON.parse(new TextDecoder().decode(t[`resource.json`]))}}Y.onmessage=async e=>{let t=e.data;if(t?.type===`compile`)try{$??=qe(t);let e;try{e=await $}catch(e){throw $=null,e}let n=await He(e,We(),{files:t.files,optimization:t.optimization,target:t.target},{onStep:e=>X({type:`step`,id:t.id,...e})});X({type:`done`,id:t.id,result:n})}catch(e){let n=e instanceof Z?e.kind:`internal`;X({type:`failed`,id:t.id,kind:n,message:e instanceof Error?e.message:String(e)})}}})();
